@@ -68,7 +68,7 @@ let settings = {
   homework_ticker: "",
   chat_frozen: false,
   slow_mode_seconds: 0,
-  giphy_api_key: "",
+  giphy_api_key: "OEMdU5zMygxWHgJIRpOmxxJmT5Z85VJA",
 };
 
 let activeGifCategory = "trending";
