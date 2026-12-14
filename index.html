@@ -250,15 +250,29 @@
               <button type="button" id="btn-close-stickers" class="text-xs px-3 py-2 rounded-xl surface-elevated border border-theme shrink-0">✕</button>
             </div>
 
-            <!-- Kategorien wie in Discord -->
+            <!-- Kategorien (Live über Giphy API) -->
             <div id="gif-cat-tabs" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
-              <button type="button" data-gif-cat="trending" class="gif-cat-btn active-gif-cat text-xs font-bold px-3 py-1.5 rounded-xl surface-elevated border border-theme shrink-0">🔥 Beliebt</button>
+              <button type="button" data-gif-cat="trending" class="gif-cat-btn active-gif-cat text-xs font-bold px-3 py-1.5 rounded-xl surface-elevated border border-theme shrink-0">🔥 Trending</button>
+              <button type="button" data-gif-cat="meta" class="gif-cat-btn text-xs font-bold px-3 py-1.5 rounded-xl surface-elevated border border-theme shrink-0">💀 Meta</button>
               <button type="button" data-gif-cat="class" class="gif-cat-btn text-xs font-bold px-3 py-1.5 rounded-xl surface-elevated border border-theme shrink-0">⭐ Klasse</button>
               <button type="button" data-gif-cat="laugh" class="gif-cat-btn text-xs font-bold px-3 py-1.5 rounded-xl surface-elevated border border-theme shrink-0">😂 Lachen</button>
-              <button type="button" data-gif-cat="school" class="gif-cat-btn text-xs font-bold px-3 py-1.5 rounded-xl surface-elevated border border-theme shrink-0">🏫 Schule</button>
+              <button type="button" data-gif-cat="school" class="gif-cat-btn text-xs font-bold px-3 py-1.5 rounded-xl surface-elevated border border-theme shrink-0">🏫 Cooked</button>
               <button type="button" data-gif-cat="shock" class="gif-cat-btn text-xs font-bold px-3 py-1.5 rounded-xl surface-elevated border border-theme shrink-0">😱 Schock</button>
-              <button type="button" data-gif-cat="vibes" class="gif-cat-btn text-xs font-bold px-3 py-1.5 rounded-xl surface-elevated border border-theme shrink-0">😎 Vibes</button>
-              <button type="button" data-gif-cat="party" class="gif-cat-btn text-xs font-bold px-3 py-1.5 rounded-xl surface-elevated border border-theme shrink-0">🎉 Party</button>
+              <button type="button" data-gif-cat="aura" class="gif-cat-btn text-xs font-bold px-3 py-1.5 rounded-xl surface-elevated border border-theme shrink-0">😎 Aura</button>
+            </div>
+
+            <!-- 1-Tap Meta Meme Chips -->
+            <div id="gif-meta-chips" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+              <button type="button" data-chip="matpat stop" class="gif-chip text-[11px] font-semibold px-2.5 py-1 rounded-full surface-elevated border border-theme text-muted hover:text-white shrink-0">matpat</button>
+              <button type="button" data-chip="statement so bad" class="gif-chip text-[11px] font-semibold px-2.5 py-1 rounded-full surface-elevated border border-theme text-muted hover:text-white shrink-0">statement so bad</button>
+              <button type="button" data-chip="ishowspeed" class="gif-chip text-[11px] font-semibold px-2.5 py-1 rounded-full surface-elevated border border-theme text-muted hover:text-white shrink-0">ishowspeed</button>
+              <button type="button" data-chip="absolute cinema" class="gif-chip text-[11px] font-semibold px-2.5 py-1 rounded-full surface-elevated border border-theme text-muted hover:text-white shrink-0">absolute cinema</button>
+              <button type="button" data-chip="let him cook" class="gif-chip text-[11px] font-semibold px-2.5 py-1 rounded-full surface-elevated border border-theme text-muted hover:text-white shrink-0">let him cook</button>
+              <button type="button" data-chip="side eye" class="gif-chip text-[11px] font-semibold px-2.5 py-1 rounded-full surface-elevated border border-theme text-muted hover:text-white shrink-0">side eye</button>
+              <button type="button" data-chip="thousand yard stare" class="gif-chip text-[11px] font-semibold px-2.5 py-1 rounded-full surface-elevated border border-theme text-muted hover:text-white shrink-0">thousand yard stare</button>
+              <button type="button" data-chip="cooked meme" class="gif-chip text-[11px] font-semibold px-2.5 py-1 rounded-full surface-elevated border border-theme text-muted hover:text-white shrink-0">cooked</button>
+              <button type="button" data-chip="bro what" class="gif-chip text-[11px] font-semibold px-2.5 py-1 rounded-full surface-elevated border border-theme text-muted hover:text-white shrink-0">bro what</button>
+              <button type="button" data-chip="skull meme" class="gif-chip text-[11px] font-semibold px-2.5 py-1 rounded-full surface-elevated border border-theme text-muted hover:text-white shrink-0">💀</button>
             </div>
 
             <div id="gif-request-form" class="hidden surface-elevated border border-theme rounded-xl p-3 space-y-2 shrink-0">
@@ -431,6 +445,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=7"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>

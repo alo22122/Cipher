@@ -75,64 +75,17 @@ let activeGifCategory = "trending";
 let gifSearchQuery = "";
 let liveGiphyResults = [];
 let gifSearchDebounce = null;
+const giphyCategoryCache = {};
 
-// 48 eingebaute Meme- & Reaktions-GIFs (0 Bytes Supabase-Egress, direkt über Giphy CDN!)
-const BUILTIN_GIFS = [
-  // BELIEBT / TRENDING
-  { title: "Alarm!", id: "5yP9nav89beODJHSS9", cat: "trending", tags: "alarm alerta rot sirene achtung lehrer" },
-  { title: "Cat Vibing", id: "GeimqsH0TLDt4tScGw", cat: "trending", tags: "katze cat vibe musik tanzen" },
-  { title: "Mind Blown", id: "xT0xeJpnrWC4XWblEk", cat: "trending", tags: "kopf explosion krass wow" },
-  { title: "This is Fine", id: "QMHoU66sBXqqLqYvGO", cat: "trending", tags: "feuer hund alles gut panik klausur" },
-  { title: "Supa Hot Fire", id: "cF7QqO5DYdft6", cat: "trending", tags: "roast burn krass dissen feuer" },
-  { title: "Cat Typing", id: "JIX9t2j0ZTN9S", cat: "trending", tags: "katze tippen schnell hausaufgaben pc" },
-  { title: "Blinking Guy", id: "l3q2K5jinAlChoCLS", cat: "trending", tags: "was bruh verwirrt ernsthaft" },
-  { title: "Roll Safe", id: "d3mlE7uhX8KFgEmY", cat: "trending", tags: "schlau clever gehirn tipp" },
-  // LACHEN
-  { title: "ROFL Lachen", id: "3o6ozvv0zsJskzOCbu", cat: "laugh", tags: "lachen lol lmao haha lustig" },
-  { title: "Chris Evans Laugh", id: "10JhviFuU2gWD6", cat: "laugh", tags: "lachen lol lustig haha" },
-  { title: "Minions Laugh", id: "ZqlvCTNHpqrio", cat: "laugh", tags: "minions lachen lol witzig" },
-  { title: "Jameson Laugh", id: "G3w5bFfY85rag", cat: "laugh", tags: "spiderman lachen ernsthaft haha" },
-  { title: "Lachen Tränen", id: "lszAB3TzFtRaU", cat: "laugh", tags: "lachen lustig lol" },
-  { title: "Grinsen", id: "l3fQf1OEAq0iri9RC", cat: "laugh", tags: "lachen grinsen smile" },
-  { title: "Noice!", id: "yJFeycRK2DB4c", cat: "laugh", tags: "nice gut super korrekt" },
-  { title: "Burn / Oof", id: "WsG9rqt4UMwFReb82u", cat: "laugh", tags: "oof burn roast aua" },
-  // SCHULE / MÜDE / FAIL
-  { title: "Mathe Verwirrt", id: "3o7btPCcdNniyf0ArS", cat: "school", tags: "mathe schule rechnen verwirrt hä" },
-  { title: "Mathe Denken", id: "WRQBXSCnEFJIuxktnw", cat: "school", tags: "mathe denken schule test" },
-  { title: "SpongeBob Müde", id: "ISOckXUybVfQ4", cat: "school", tags: "müde erschöpft schule montag" },
-  { title: "Katze Schläft", id: "3o6Zt481isNVuQI1l6", cat: "school", tags: "schlafen müde unterricht katze" },
-  { title: "Faultier Langsam", id: "l2JHVUriDGEtWOx0c", cat: "school", tags: "langsam warten unterricht langweilig" },
-  { title: "Warten...", id: "tXL4FHPSnVJ0A", cat: "school", tags: "warten pause langweilig wann" },
-  { title: "Loading...", id: "3oEjI6SIIHBdRxXI40", cat: "school", tags: "laden gehirn warten" },
-  { title: "Katze Gelangweilt", id: "mlvseq9yvZhba", cat: "school", tags: "langweilig egal katze schule" },
-  // SCHOCK / WTF / TRAURIG
-  { title: "OMG Shock", id: "5VKbvrjxpVJCM", cat: "shock", tags: "omg schock krass überrascht" },
-  { title: "Shocked Cat", id: "PUBxelwT57jsQ", cat: "shock", tags: "katze schock wtf omg" },
-  { title: "Nick Young ???", id: "lkdH8FmImcGoylv3t3", cat: "shock", tags: "hä was verwirrt fragezeichen" },
-  { title: "Confused Dog", id: "3o7527pa7qs9kCG78A", cat: "shock", tags: "hund verwirrt hä was" },
-  { title: "Suspicious", id: "l0HlvtIPzPdt2usKs", cat: "shock", tags: "sus verdächtig hmm skeptisch" },
-  { title: "Mind Blown 2", id: "26ufdipQqU2lhNA4g", cat: "shock", tags: "krass explosion schock" },
-  { title: "Patrick Traurig", id: "OPU6wzx8JrHna", cat: "shock", tags: "traurig sad weinen fail" },
-  { title: "Weinen / Fail", id: "1BXa2alBjrCXC", cat: "shock", tags: "weinen sad traurig note" },
-  // VIBES / COOL / REAKTION
-  { title: "Cat Wiggle", id: "13CoXDiaCcCoyk", cat: "vibes", tags: "katze wiggle süß vibe" },
-  { title: "Laser Cat", id: "BzyTuYCmvSORqs1ABM", cat: "vibes", tags: "katze laser cool crazy" },
-  { title: "Süße Katze", id: "3oriO0OEd9QIDdllqo", cat: "vibes", tags: "katze cute süß" },
-  { title: "SpongeBob Magic", id: "12NUbkX6p4xOO4", cat: "vibes", tags: "magie regenbogen fantasie" },
-  { title: "Daumen Hoch Kid", id: "111ebonMs90YLu", cat: "vibes", tags: "ok gut daumen thumbs up" },
-  { title: "Thumbs Up", id: "XreQmk7ETCak0", cat: "vibes", tags: "ok super daumen hoch" },
-  { title: "SpongeBob Yes", id: "3o7abKhOpu0NwenH3O", cat: "vibes", tags: "ja yes cool spongebob" },
-  { title: "Respekt", id: "fDbzXb6Cv5L56", cat: "vibes", tags: "respekt ehre danke" },
-  // PARTY / ERFOLG
-  { title: "Applaus", id: "nbvFVPiEiJH6JOGIok", cat: "party", tags: "applaus klatschen bravo gut" },
-  { title: "Minions Party", id: "11sBLVxNs7v6WA", cat: "party", tags: "party jubel ferien pause" },
-  { title: "Dancing Kid", id: "blSTtZehjAZ8I", cat: "party", tags: "tanzen party freitag wochenende" },
-  { title: "Celebration", id: "l0MYt5jPR6QX5pnqM", cat: "party", tags: "feiern party yes" },
-  { title: "Konfetti Party", id: "artj92V8o75VPL7AeQ", cat: "party", tags: "konfetti party geburtstag" },
-  { title: "Gewinner Pokal", id: "26u4cqiYI30juCOGY", cat: "party", tags: "pokal sieg gewinner beste" },
-  { title: "DiCaprio Cheers", id: "g9582DNuQppxC", cat: "party", tags: "prost cheers respekt legende" },
-  { title: "YES! Hyped", id: "5GoVLqeAOo6PK", cat: "party", tags: "yes hype aufgeregt geil" },
-];
+// Live Giphy-Abfragen für alle Kategorien (immer aktuell, 0 Bytes Supabase-Egress!)
+const GIPHY_CATEGORY_QUERIES = {
+  trending: null, // nutzt direkt Giphy Trending Endpoint
+  meta: "ishowspeed OR absolute cinema OR matpat OR let him cook",
+  laugh: "ishowspeed trying not to laugh OR crying laughing meme",
+  school: "cooked meme OR exhausted meme OR exam fail",
+  shock: "thousand yard stare OR bombastic side eye OR bro what",
+  aura: "absolute cinema OR let him cook OR sigma edit",
+};
 
 let replyTarget = null;
 let pendingPhotoDataUrl = null;
@@ -722,6 +675,42 @@ window.openPhotoLightbox = function (src) {
   document.getElementById("photo-lightbox").classList.remove("hidden");
 };
 
+function mapGiphyItems(list) {
+  return (list || [])
+    .map((g) => ({
+      title: (g.title || "GIF").replace(/\s+GIF.*$/i, "").trim() || "GIF",
+      preview: g.images?.fixed_width_small?.url || g.images?.fixed_width?.url,
+      sendUrl: g.images?.downsized_medium?.url || g.images?.original?.url,
+    }))
+    .filter((x) => x.preview && x.sendUrl);
+}
+
+async function loadGiphyCategory(cat) {
+  if (cat === "class" || !settings.giphy_api_key) return;
+  if (giphyCategoryCache[cat]) {
+    renderStickers();
+    return;
+  }
+  const statusEl = document.getElementById("gif-search-status");
+  if (statusEl) {
+    statusEl.textContent = "⏳ Lade frische GIFs von Giphy...";
+    statusEl.classList.remove("hidden");
+  }
+  try {
+    const q = GIPHY_CATEGORY_QUERIES[cat];
+    const endpoint = q
+      ? `https://api.giphy.com/v1/gifs/search?api_key=${encodeURIComponent(settings.giphy_api_key)}&q=${encodeURIComponent(q)}&limit=24&rating=pg-13`
+      : `https://api.giphy.com/v1/gifs/trending?api_key=${encodeURIComponent(settings.giphy_api_key)}&limit=24&rating=pg-13`;
+    const res = await fetch(endpoint);
+    const json = await res.json();
+    giphyCategoryCache[cat] = mapGiphyItems(json.data);
+  } catch (_) {
+    giphyCategoryCache[cat] = [];
+  }
+  if (statusEl) statusEl.classList.add("hidden");
+  renderStickers();
+}
+
 function renderStickers() {
   const grid = document.getElementById("sticker-grid");
   const adminList = document.getElementById("admin-sticker-list");
@@ -731,43 +720,28 @@ function renderStickers() {
   const q = gifSearchQuery.trim().toLowerCase();
 
   if (q) {
-    // 1. Eigene Klassen-GIFs + 48 eingebaute GIFs durchsuchen
     const classMatches = stickers
       .filter((s) => (s.title || "").toLowerCase().includes(q))
       .map((s) => ({ title: s.title, preview: s.url, sendUrl: s.url }));
 
-    const builtinMatches = BUILTIN_GIFS
-      .filter((g) => g.title.toLowerCase().includes(q) || g.tags.toLowerCase().includes(q))
-      .map((g) => ({
-        title: g.title,
-        preview: `https://media.giphy.com/media/${g.id}/200w.gif`,
-        sendUrl: `https://media.giphy.com/media/${g.id}/giphy.gif`,
-      }));
-
-    items = [...classMatches, ...builtinMatches, ...liveGiphyResults];
-    if (statusEl) {
-      statusEl.textContent = settings.giphy_api_key
-        ? `🔍 Ergebnisse für „${gifSearchQuery}“ (${items.length} GIFs inkl. Giphy Live)`
-        : `🔍 ${items.length} Treffer für „${gifSearchQuery}“`;
+    items = [...classMatches, ...liveGiphyResults];
+    if (statusEl && liveGiphyResults.length > 0) {
+      statusEl.textContent = `🔍 Live-Ergebnisse für „${gifSearchQuery}“ (${items.length} GIFs)`;
       statusEl.classList.remove("hidden");
     }
   } else {
-    if (statusEl) statusEl.classList.add("hidden");
+    if (statusEl && giphyCategoryCache[activeGifCategory]) statusEl.classList.add("hidden");
     if (activeGifCategory === "class") {
       items = stickers.map((s) => ({ title: s.title, preview: s.url, sendUrl: s.url }));
     } else {
-      items = BUILTIN_GIFS
-        .filter((g) => g.cat === activeGifCategory)
-        .map((g) => ({
-          title: g.title,
-          preview: `https://media.giphy.com/media/${g.id}/200w.gif`,
-          sendUrl: `https://media.giphy.com/media/${g.id}/giphy.gif`,
-        }));
+      items = giphyCategoryCache[activeGifCategory] || [];
     }
   }
 
   if (items.length === 0) {
-    grid.innerHTML = `<div class="col-span-full text-center text-xs text-muted py-6">Keine GIFs gefunden. Probiere ein anderes Wort oder schlage eins vor!</div>`;
+    grid.innerHTML = `<div class="col-span-full text-center text-xs text-muted py-6">${
+      q ? "⏳ Suche GIFs..." : "Lädt GIFs..."
+    }</div>`;
   } else {
     grid.innerHTML = items
       .map(
@@ -802,18 +776,14 @@ async function searchLiveGiphy(query) {
   }
   const statusEl = document.getElementById("gif-search-status");
   if (statusEl) {
-    statusEl.textContent = "⏳ Suche live auf Giphy...";
+    statusEl.textContent = `⏳ Suche „${query.trim()}“ live auf Giphy...`;
     statusEl.classList.remove("hidden");
   }
   try {
-    const endpoint = `https://api.giphy.com/v1/gifs/search?api_key=${encodeURIComponent(settings.giphy_api_key)}&q=${encodeURIComponent(query.trim())}&limit=16&rating=pg-13&lang=de`;
+    const endpoint = `https://api.giphy.com/v1/gifs/search?api_key=${encodeURIComponent(settings.giphy_api_key)}&q=${encodeURIComponent(query.trim())}&limit=24&rating=pg-13`;
     const res = await fetch(endpoint);
     const json = await res.json();
-    liveGiphyResults = (json.data || []).map((g) => ({
-      title: g.title || "GIF",
-      preview: g.images?.fixed_width_small?.url || g.images?.fixed_width?.url,
-      sendUrl: g.images?.downsized_medium?.url || g.images?.original?.url,
-    })).filter((x) => x.preview && x.sendUrl);
+    liveGiphyResults = mapGiphyItems(json.data);
   } catch (_) {
     liveGiphyResults = [];
   }
@@ -1578,7 +1548,7 @@ function bindAppListeners() {
     picker.classList.toggle("hidden");
     if (!picker.classList.contains("hidden")) {
       renderStickers();
-      await ensureStickersLoaded();
+      await Promise.all([ensureStickersLoaded(), loadGiphyCategory(activeGifCategory)]);
     }
   });
   document.getElementById("btn-close-stickers").addEventListener("click", () => picker.classList.add("hidden"));
@@ -1592,8 +1562,25 @@ function bindAppListeners() {
       if (searchBox) searchBox.value = "";
       document.querySelectorAll(".gif-cat-btn").forEach((b) => b.classList.remove("active-gif-cat"));
       btn.classList.add("active-gif-cat");
-      if (activeGifCategory === "class") await ensureStickersLoaded();
+      if (activeGifCategory === "class") {
+        await ensureStickersLoaded();
+        renderStickers();
+      } else {
+        renderStickers();
+        await loadGiphyCategory(activeGifCategory);
+      }
+    });
+  });
+
+  document.querySelectorAll(".gif-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const q = chip.dataset.chip;
+      const searchBox = document.getElementById("gif-search-input");
+      if (searchBox) searchBox.value = q;
+      gifSearchQuery = q;
+      liveGiphyResults = [];
       renderStickers();
+      searchLiveGiphy(q);
     });
   });
 
@@ -1603,7 +1590,7 @@ function bindAppListeners() {
     renderStickers();
     clearTimeout(gifSearchDebounce);
     if (settings.giphy_api_key && gifSearchQuery.trim().length >= 2) {
-      gifSearchDebounce = setTimeout(() => searchLiveGiphy(gifSearchQuery), 380);
+      gifSearchDebounce = setTimeout(() => searchLiveGiphy(gifSearchQuery), 320);
     }
   });
 
