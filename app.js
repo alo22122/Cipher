@@ -20,14 +20,29 @@ const SCHOOL_SCHEDULE = [
 const CHAT_EMOJIS = ["😂", "💀", "❤️", "🔥", "👍"];
 const CONFESSION_EMOJIS = ["❤️", "😢", "😂", "🤯", "🫂"];
 
+const RANDOM_ADJECTIVES = [
+  "Schlafender", "Fliegender", "Verwirrter", "Turbo", "Heimlicher",
+  "Tanzender", "Epischer", "Knuspriger", "Müder", "Wilder",
+  "Legendärer", "Unsichtbarer", "Lachender", "Cyber", "Hyper",
+  "Geheimer", "Neon", "Chaos", "Chilliger", "Mysteriöser",
+];
+
+const RANDOM_NOUNS = [
+  "Döner", "Kaktus", "Toaster", "Pinguin", "Kartoffel-King",
+  "Lama", "Biber", "Brokkoli", "Ninja", "Keks",
+  "Waschbär", "Phantom", "Geist", "Panda", "Krake",
+  "Fuchs", "Drache", "Komet", "Wolf", "Roboter",
+];
+
 // ============================================================
-// GLOBALER ZUSTAND
+// GLOBALER ZUSTAND (EGRESS-SPAREND MIT LAZY LOADING)
 // ============================================================
 let currentUser = null;
 let currentProfile = null;
 let authMode = "login";
 let soundEnabled = localStorage.getItem("chat_sound") !== "off";
 let panicActive = false;
+let initializedUserId = null;
 
 let messages = [];
 let reactions = [];
@@ -41,6 +56,14 @@ let pollVotes = [];
 let confessions = [];
 let confessionReactions = [];
 
+const loadedTabs = {
+  stickers: false,
+  icebreakers: false,
+  rankings: false,
+  polls: false,
+  confessions: false,
+};
+
 let settings = {
   homework_ticker: "",
   chat_frozen: false,
@@ -50,6 +73,7 @@ let settings = {
 let replyTarget = null;
 let lastSentAt = 0;
 let presenceChannel = null;
+let dbChannel = null;
 let typingTimeout = null;
 let isCurrentlyTyping = false;
 
@@ -76,6 +100,28 @@ function getInitials(name) {
     .join("")
     .slice(0, 2)
     .toUpperCase();
+}
+
+function generateRandomName() {
+  const adj = RANDOM_ADJECTIVES[Math.floor(Math.random() * RANDOM_ADJECTIVES.length)];
+  const noun = RANDOM_NOUNS[Math.floor(Math.random() * RANDOM_NOUNS.length)];
+  const num = Math.floor(Math.random() * 90 + 10);
+  return `${adj} ${noun} ${num}`;
+}
+
+function usernameToInternalEmail(username) {
+  const normalized = username
+    .trim()
+    .toLowerCase()
+    .replace(/ä/g, "ae")
+    .replace(/ö/g, "oe")
+    .replace(/ü/g, "ue")
+    .replace(/ß/g, "ss")
+    .replace(/[^a-z0-9]+/g, ".")
+    .replace(/^\.+|\.+$/g, "")
+    .replace(/\.{2,}/g, ".");
+  const safe = normalized || "user";
+  return `${safe}@cipherchat.app`;
 }
 
 function playNotificationSound() {
@@ -115,9 +161,7 @@ function togglePanicMode(forceState = null) {
 }
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") {
-    togglePanicMode();
-  }
+  if (e.key === "Escape") togglePanicMode();
 });
 
 // ============================================================
@@ -158,44 +202,15 @@ function updateBreakCountdown() {
   el.textContent = `⏱️ ${nextEvent.label} in ${timeStr}`;
 }
 
-const RANDOM_ADJECTIVES = [
-  "Schlafender", "Fliegender", "Verwirrter", "Turbo", "Heimlicher",
-  "Tanzender", "Epischer", "Knuspriger", "Müder", "Wilder",
-  "Legendärer", "Unsichtbarer", "Lachender", "Cyber", "Hyper",
-  "Geheimer", "Neon", "Chaos", "Chilliger", "Mysteriöser"
-];
-
-const RANDOM_NOUNS = [
-  "Döner", "Kaktus", "Toaster", "Pinguin", "Kartoffel-King",
-  "Lama", "Biber", "Brokkoli", "Ninja", "Keks",
-  "Waschbär", "Phantom", "Geist", "Panda", "Krake",
-  "Fuchs", "Drache", "Komet", "Wolf", "Roboter"
-];
-
-function generateRandomName() {
-  const adj = RANDOM_ADJECTIVES[Math.floor(Math.random() * RANDOM_ADJECTIVES.length)];
-  const noun = RANDOM_NOUNS[Math.floor(Math.random() * RANDOM_NOUNS.length)];
-  const num = Math.floor(Math.random() * 90 + 10);
-  return `${adj} ${noun} ${num}`;
-}
-
-function usernameToInternalEmail(username) {
-  const normalized = username
-    .trim()
-    .toLowerCase()
-    .replace(/ä/g, "ae")
-    .replace(/ö/g, "oe")
-    .replace(/ü/g, "ue")
-    .replace(/ß/g, "ss")
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
-  const safe = normalized || "user";
-  return `${safe}@cipher.local`;
-}
-
 // ============================================================
 // AUTHENTIFIZIERUNG (NUR BENUTZERNAME, KEINE E-MAIL)
 // ============================================================
+function showAuthError(msg) {
+  const errBox = document.getElementById("auth-error");
+  errBox.textContent = msg;
+  errBox.classList.remove("hidden");
+}
+
 function setupAuthUI() {
   const tabLogin = document.getElementById("tab-login");
   const tabRegister = document.getElementById("tab-register");
@@ -243,62 +258,76 @@ function setupAuthUI() {
     const password = document.getElementById("auth-password").value;
 
     if (username.length < 2) {
-      errBox.textContent = "Bitte gib einen Benutzernamen mit mindestens 2 Zeichen ein.";
-      errBox.classList.remove("hidden");
+      showAuthError("Bitte gib einen Benutzernamen mit mindestens 2 Zeichen ein.");
       return;
     }
 
     const internalEmail = usernameToInternalEmail(username);
-
+    const prevBtnText = submitBtn.textContent;
     submitBtn.disabled = true;
+    submitBtn.textContent = "Bitte warten...";
+
     try {
       if (authMode === "login") {
         const { error } = await sb.auth.signInWithPassword({ email: internalEmail, password });
-        if (error) throw new Error("Benutzername oder Passwort falsch.");
+        if (error) {
+          if (error.message?.toLowerCase().includes("email not confirmed")) {
+            throw new Error("In Supabase ist noch 'Confirm email' aktiv. Bitte unter Authentication → Providers → Email ausschalten!");
+          }
+          throw new Error("Benutzername oder Passwort falsch.");
+        }
       } else {
         const classPw = document.getElementById("auth-class-pw").value.trim();
-        if (!classPw) throw new Error("Bitte gib das geheime Klassen-Passwort ein.");
+        if (!classPw) throw new Error("Bitte gib das geheime Klassen-Passwort ein (Standard: KLASSE2026).");
 
         const { data: pwOk, error: pwErr } = await sb.rpc("check_class_password", {
           input_pw: classPw,
         });
-        if (pwErr) throw pwErr;
-        if (!pwOk) throw new Error("Falsches Klassen-Passwort! Frag deine Klasse nach dem Code.");
+        if (pwErr) {
+          if (pwErr.code === "PGRST202" || pwErr.message?.includes("check_class_password")) {
+            throw new Error("Das SQL-Script (supabase_setup.sql) wurde in deinem Supabase SQL-Editor noch nicht ausgeführt!");
+          }
+          throw pwErr;
+        }
+        if (!pwOk) throw new Error("Falsches Klassen-Passwort! Standard-Passwort ist KLASSE2026.");
 
         const { data, error } = await sb.auth.signUp({
           email: internalEmail,
           password,
           options: { data: { real_name: username } },
         });
-        if (error) throw error;
+        if (error) {
+          if (error.message?.toLowerCase().includes("already registered")) {
+            throw new Error("Dieser Benutzername ist schon vergeben. Wähle einen anderen oder logge dich ein.");
+          }
+          throw error;
+        }
         if (!data.session) {
-          throw new Error("Bitte in Supabase unter Authentication → Providers → Email 'Confirm email' ausschalten, damit der Login ohne E-Mail funktioniert.");
+          throw new Error("Account angelegt, aber in Supabase ist 'Confirm email' noch AN! Schalte in Supabase unter Authentication → Providers → Email 'Confirm email' AUS und versuche es erneut.");
         }
       }
     } catch (err) {
-      errBox.textContent = err.message || "Fehler bei der Anmeldung.";
-      errBox.classList.remove("hidden");
+      showAuthError(err.message || "Fehler bei der Anmeldung.");
     } finally {
       submitBtn.disabled = false;
+      submitBtn.textContent = prevBtnText;
     }
   });
 }
 
 // ============================================================
-// DATEN LADEN
+// DATEN LADEN (SCHLANKE SPALTEN + LAZY LOADING FÜR MINIMALEN EGRESS)
 // ============================================================
 async function loadProfile() {
   const { data, error } = await sb
     .from("profiles")
-    .select("*")
+    .select("id,real_name,anon_name,avatar_color,is_anonymous,is_admin")
     .eq("id", currentUser.id)
     .single();
   if (error) throw error;
   currentProfile = data;
   renderIdentityButton();
-
-  const adminTabBtn = document.getElementById("tab-btn-admin");
-  adminTabBtn.classList.toggle("hidden", !currentProfile.is_admin);
+  document.getElementById("tab-btn-admin").classList.toggle("hidden", !currentProfile.is_admin);
 }
 
 function getCurrentDisplayName() {
@@ -317,14 +346,19 @@ function renderIdentityButton() {
 }
 
 async function loadSettings() {
-  const { data } = await sb.from("app_settings").select("*");
+  const { data } = await sb.from("app_settings").select("key,value");
   if (!data) return;
   for (const row of data) {
-    if (row.key === "homework_ticker") settings.homework_ticker = row.value;
-    if (row.key === "chat_frozen") settings.chat_frozen = row.value === "true";
-    if (row.key === "slow_mode_seconds") settings.slow_mode_seconds = parseInt(row.value, 10) || 0;
+    applySettingRow(row);
   }
   renderSettingsUI();
+}
+
+function applySettingRow(row) {
+  if (!row) return;
+  if (row.key === "homework_ticker") settings.homework_ticker = row.value;
+  if (row.key === "chat_frozen") settings.chat_frozen = row.value === "true";
+  if (row.key === "slow_mode_seconds") settings.slow_mode_seconds = parseInt(row.value, 10) || 0;
 }
 
 function renderSettingsUI() {
@@ -372,53 +406,86 @@ async function loadClassMembers() {
 
 async function loadMessages() {
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-  const [msgRes, reactRes] = await Promise.all([
-    sb.from("messages").select("*").gte("created_at", since).order("created_at", { ascending: true }).limit(200),
-    sb.from("message_reactions").select("*"),
-  ]);
-  messages = msgRes.data || [];
-  reactions = reactRes.data || [];
+  const { data: msgData } = await sb
+    .from("messages")
+    .select("id,user_id,sender_name,sender_color,content,media_url,is_icebreaker,reply_preview_name,reply_preview_text,whisper_to_id,whisper_to_name,created_at")
+    .gte("created_at", since)
+    .order("created_at", { ascending: false })
+    .limit(50);
+
+  messages = (msgData || []).reverse();
+
+  if (messages.length > 0) {
+    const ids = messages.map((m) => m.id);
+    const { data: reactData } = await sb
+      .from("message_reactions")
+      .select("id,message_id,user_id,emoji")
+      .in("message_id", ids);
+    reactions = reactData || [];
+  } else {
+    reactions = [];
+  }
   renderMessages(true);
 }
 
-async function loadStickers() {
-  const { data } = await sb.from("stickers").select("*").order("created_at", { ascending: false });
+async function ensureStickersLoaded() {
+  if (loadedTabs.stickers) return;
+  const { data } = await sb.from("stickers").select("id,title,url,category").order("created_at", { ascending: false });
   stickers = data || [];
+  loadedTabs.stickers = true;
   renderStickers();
 }
 
-async function loadIcebreakers() {
-  const { data } = await sb.from("icebreakers").select("*");
+async function ensureIcebreakersLoaded() {
+  if (loadedTabs.icebreakers) return;
+  const { data } = await sb.from("icebreakers").select("id,question");
   icebreakers = data || [];
+  loadedTabs.icebreakers = true;
 }
 
-async function loadRankings() {
+async function ensureRankingsLoaded() {
+  if (loadedTabs.rankings) return;
   const [rRes, vRes] = await Promise.all([
-    sb.from("rankings").select("*").eq("is_active", true).order("created_at", { ascending: false }),
-    sb.from("ranking_votes").select("*"),
+    sb.from("rankings").select("id,title,description,is_active").eq("is_active", true).order("created_at", { ascending: false }),
+    sb.from("ranking_votes").select("id,ranking_id,user_id,nominee_name"),
   ]);
   rankings = rRes.data || [];
   rankingVotes = vRes.data || [];
+  loadedTabs.rankings = true;
   renderRankings();
 }
 
-async function loadPolls() {
+async function ensurePollsLoaded() {
+  if (loadedTabs.polls) return;
   const [pRes, vRes] = await Promise.all([
-    sb.from("polls").select("*").order("created_at", { ascending: false }),
-    sb.from("poll_votes").select("*"),
+    sb.from("polls").select("id,question,options,creator_display_name,created_at").order("created_at", { ascending: false }).limit(30),
+    sb.from("poll_votes").select("id,poll_id,user_id,option_index"),
   ]);
   polls = pRes.data || [];
   pollVotes = vRes.data || [];
+  loadedTabs.polls = true;
   renderPolls();
 }
 
-async function loadConfessions() {
-  const [cRes, rRes] = await Promise.all([
-    sb.from("confessions").select("*").order("created_at", { ascending: false }),
-    sb.from("confession_reactions").select("*"),
-  ]);
-  confessions = cRes.data || [];
-  confessionReactions = rRes.data || [];
+async function ensureConfessionsLoaded() {
+  if (loadedTabs.confessions) return;
+  const { data: cData } = await sb
+    .from("confessions")
+    .select("id,content,created_at")
+    .order("created_at", { ascending: false })
+    .limit(40);
+  confessions = cData || [];
+
+  if (confessions.length > 0) {
+    const { data: rData } = await sb
+      .from("confession_reactions")
+      .select("id,confession_id,user_id,emoji")
+      .in("confession_id", confessions.map((c) => c.id));
+    confessionReactions = rData || [];
+  } else {
+    confessionReactions = [];
+  }
+  loadedTabs.confessions = true;
   renderConfessions();
 }
 
@@ -513,7 +580,7 @@ function renderStickers() {
   grid.innerHTML = stickers
     .map(
       (s) => `
-      <button type="button" onclick="sendSticker('${escapeHtml(s.url)}', '${escapeHtml(s.title)}')" class="surface-elevated border border-theme rounded-lg p-1.5 hover:scale-105 transition flex flex-col items-center">
+      <button type="button" onclick="sendSticker('${escapeHtml(s.url)}')" class="surface-elevated border border-theme rounded-lg p-1.5 hover:scale-105 transition flex flex-col items-center">
         <img src="${escapeHtml(s.url)}" alt="${escapeHtml(s.title)}" class="h-14 w-full object-contain" loading="lazy" />
         <span class="text-[10px] text-muted truncate w-full text-center mt-1">${escapeHtml(s.title)}</span>
       </button>`
@@ -525,7 +592,7 @@ function renderStickers() {
       .map(
         (s) => `
         <div class="surface-elevated border border-theme rounded-lg p-2 flex flex-col items-center gap-1">
-          <img src="${escapeHtml(s.url)}" class="h-12 object-contain" />
+          <img src="${escapeHtml(s.url)}" class="h-12 object-contain" loading="lazy" />
           <span class="text-[10px] truncate w-full text-center">${escapeHtml(s.title)}</span>
           <button onclick="adminDeleteSticker('${s.id}')" class="text-[10px] text-red-400 hover:underline">Löschen</button>
         </div>`
@@ -817,7 +884,7 @@ async function loadAdminAudit() {
       <tr>
         <td class="py-2 pr-3 whitespace-nowrap text-muted">${new Date(row.created_at).toLocaleString("de-DE")}</td>
         <td class="py-2 pr-3">${escapeHtml(row.sender_name)} ${row.is_anonymous ? "🎭" : ""}</td>
-        <td class="py-2 pr-3 font-semibold text-amber-300">${escapeHtml(row.real_name)}<br><span class="text-[10px] text-muted">${escapeHtml(row.email)}</span></td>
+        <td class="py-2 pr-3 font-semibold text-amber-300">${escapeHtml(row.real_name)}</td>
         <td class="py-2 pr-3 max-w-xs truncate">${escapeHtml(row.content || "[GIF/Sticker]")}${row.whisper_to_name ? ` (🤫 an ${escapeHtml(row.whisper_to_name)})` : ""}</td>
         <td class="py-2"><button onclick="deleteMessage('${row.message_id}')" class="text-red-400 hover:underline">Löschen</button></td>
       </tr>`
@@ -830,7 +897,7 @@ window.adminDeleteSticker = async function (id) {
 };
 
 // ============================================================
-// SUPABASE REALTIME & PRESENCE
+// SUPABASE REALTIME & PRESENCE (IN-MEMORY UPDATES = MINIMALER EGRESS)
 // ============================================================
 function updateTypingPresence(typing) {
   if (!presenceChannel || isCurrentlyTyping === typing) return;
@@ -843,6 +910,9 @@ function updateTypingPresence(typing) {
 }
 
 function setupRealtime() {
+  if (presenceChannel) sb.removeChannel(presenceChannel);
+  if (dbChannel) sb.removeChannel(dbChannel);
+
   presenceChannel = sb.channel("class-presence", {
     config: { presence: { key: currentUser.id } },
   });
@@ -876,32 +946,92 @@ function setupRealtime() {
       }
     });
 
-  sb.channel("class-db-changes")
-    .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, (payload) => {
-      const msg = payload.new;
+  // Alle Änderungen direkt im Arbeitsspeicher übernehmen (kein unnötiges SELECT!)
+  dbChannel = sb
+    .channel("class-db-changes")
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, (p) => {
+      const msg = p.new;
       if (msg.whisper_to_id && msg.whisper_to_id !== currentUser.id && msg.user_id !== currentUser.id && !currentProfile.is_admin) {
         return;
       }
       if (!messages.some((m) => m.id === msg.id)) {
         messages.push(msg);
+        if (messages.length > 100) messages.shift();
         renderMessages(false);
         if (msg.user_id !== currentUser.id) playNotificationSound();
       }
     })
-    .on("postgres_changes", { event: "DELETE", schema: "public", table: "messages" }, (payload) => {
-      messages = messages.filter((m) => m.id !== payload.old.id);
+    .on("postgres_changes", { event: "DELETE", schema: "public", table: "messages" }, (p) => {
+      messages = messages.filter((m) => m.id !== p.old.id);
       renderMessages(false);
     })
-    .on("postgres_changes", { event: "*", schema: "public", table: "message_reactions" }, () => loadMessages())
-    .on("postgres_changes", { event: "*", schema: "public", table: "app_settings" }, () => loadSettings())
-    .on("postgres_changes", { event: "*", schema: "public", table: "stickers" }, () => loadStickers())
-    .on("postgres_changes", { event: "*", schema: "public", table: "icebreakers" }, () => loadIcebreakers())
-    .on("postgres_changes", { event: "*", schema: "public", table: "rankings" }, () => loadRankings())
-    .on("postgres_changes", { event: "*", schema: "public", table: "ranking_votes" }, () => loadRankings())
-    .on("postgres_changes", { event: "*", schema: "public", table: "polls" }, () => loadPolls())
-    .on("postgres_changes", { event: "*", schema: "public", table: "poll_votes" }, () => loadPolls())
-    .on("postgres_changes", { event: "*", schema: "public", table: "confessions" }, () => loadConfessions())
-    .on("postgres_changes", { event: "*", schema: "public", table: "confession_reactions" }, () => loadConfessions())
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "message_reactions" }, (p) => {
+      if (!reactions.some((r) => r.id === p.new.id)) {
+        reactions.push(p.new);
+        renderMessages(false);
+      }
+    })
+    .on("postgres_changes", { event: "DELETE", schema: "public", table: "message_reactions" }, (p) => {
+      reactions = reactions.filter((r) => r.id !== p.old.id);
+      renderMessages(false);
+    })
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "app_settings" }, (p) => {
+      applySettingRow(p.new);
+      renderSettingsUI();
+    })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "stickers" }, (p) => {
+      if (!loadedTabs.stickers) return;
+      stickers.unshift(p.new);
+      renderStickers();
+    })
+    .on("postgres_changes", { event: "DELETE", schema: "public", table: "stickers" }, (p) => {
+      if (!loadedTabs.stickers) return;
+      stickers = stickers.filter((s) => s.id !== p.old.id);
+      renderStickers();
+    })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "icebreakers" }, (p) => {
+      if (loadedTabs.icebreakers) icebreakers.push(p.new);
+    })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "rankings" }, (p) => {
+      if (!loadedTabs.rankings) return;
+      rankings.unshift(p.new);
+      renderRankings();
+    })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "ranking_votes" }, (p) => {
+      if (!loadedTabs.rankings) return;
+      rankingVotes.push(p.new);
+      renderRankings();
+    })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "polls" }, (p) => {
+      if (!loadedTabs.polls) return;
+      polls.unshift(p.new);
+      renderPolls();
+    })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "poll_votes" }, (p) => {
+      if (!loadedTabs.polls) return;
+      pollVotes.push(p.new);
+      renderPolls();
+    })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "confessions" }, (p) => {
+      if (!loadedTabs.confessions) return;
+      confessions.unshift(p.new);
+      renderConfessions();
+    })
+    .on("postgres_changes", { event: "DELETE", schema: "public", table: "confessions" }, (p) => {
+      if (!loadedTabs.confessions) return;
+      confessions = confessions.filter((c) => c.id !== p.old.id);
+      renderConfessions();
+    })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "confession_reactions" }, (p) => {
+      if (!loadedTabs.confessions) return;
+      confessionReactions.push(p.new);
+      renderConfessions();
+    })
+    .on("postgres_changes", { event: "DELETE", schema: "public", table: "confession_reactions" }, (p) => {
+      if (!loadedTabs.confessions) return;
+      confessionReactions = confessionReactions.filter((r) => r.id !== p.old.id);
+      renderConfessions();
+    })
     .subscribe();
 }
 
@@ -914,7 +1044,7 @@ function bindAppListeners() {
   appListenersBound = true;
 
   document.querySelectorAll(".nav-tab").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", async () => {
       document.querySelectorAll(".nav-tab").forEach((b) => {
         b.classList.remove("active");
         b.classList.add("text-muted", "border-transparent");
@@ -925,7 +1055,14 @@ function bindAppListeners() {
       const target = btn.dataset.tab;
       document.querySelectorAll(".tab-view").forEach((v) => v.classList.add("hidden"));
       document.getElementById(`view-${target}`).classList.remove("hidden");
-      if (target === "admin") loadAdminAudit();
+
+      if (target === "rankings") await ensureRankingsLoaded();
+      if (target === "polls") await ensurePollsLoaded();
+      if (target === "confessions") await ensureConfessionsLoaded();
+      if (target === "admin") {
+        await ensureStickersLoaded();
+        await loadAdminAudit();
+      }
     });
   });
 
@@ -935,7 +1072,6 @@ function bindAppListeners() {
     if (!error) {
       currentProfile.is_anonymous = nextAnon;
       renderIdentityButton();
-      loadClassMembers();
       if (presenceChannel) {
         presenceChannel.track({ user_id: currentUser.id, name: getCurrentDisplayName(), is_typing: false });
       }
@@ -953,7 +1089,6 @@ function bindAppListeners() {
     currentProfile.anon_name = cleaned;
     currentProfile.is_anonymous = true;
     renderIdentityButton();
-    loadClassMembers();
     if (presenceChannel) {
       presenceChannel.track({ user_id: currentUser.id, name: getCurrentDisplayName(), is_typing: false });
     }
@@ -1006,10 +1141,14 @@ function bindAppListeners() {
   document.getElementById("btn-clear-meta").addEventListener("click", clearReply);
 
   const picker = document.getElementById("sticker-picker");
-  document.getElementById("btn-open-stickers").addEventListener("click", () => picker.classList.toggle("hidden"));
+  document.getElementById("btn-open-stickers").addEventListener("click", async () => {
+    picker.classList.toggle("hidden");
+    if (!picker.classList.contains("hidden")) await ensureStickersLoaded();
+  });
   document.getElementById("btn-close-stickers").addEventListener("click", () => picker.classList.add("hidden"));
 
   document.getElementById("btn-icebreaker").addEventListener("click", async () => {
+    await ensureIcebreakersLoaded();
     if (icebreakers.length === 0) return alert("Noch keine Zufallsfragen in der Datenbank.");
     const q = icebreakers[Math.floor(Math.random() * icebreakers.length)];
     await sendChatMessage({ content: `🎲 Zufallsfrage: ${q.question}`, isIcebreaker: true });
@@ -1065,6 +1204,7 @@ function bindAppListeners() {
     if (error) alert(error.message);
     else {
       messages = [];
+      reactions = [];
       renderMessages(true);
     }
   });
@@ -1102,38 +1242,43 @@ function bindAppListeners() {
 // INITIALISIERUNG
 // ============================================================
 async function initAuthenticatedApp(session) {
+  if (initializedUserId === session.user.id) return;
+  initializedUserId = session.user.id;
   currentUser = session.user;
-  document.getElementById("auth-screen").classList.add("hidden");
-  document.getElementById("app-shell").classList.remove("hidden");
 
-  await loadProfile();
-  bindAppListeners();
-  await Promise.all([
-    loadSettings(),
-    loadClassMembers(),
-    loadMessages(),
-    loadStickers(),
-    loadIcebreakers(),
-    loadRankings(),
-    loadPolls(),
-    loadConfessions(),
-  ]);
-  setupRealtime();
+  try {
+    await loadProfile();
+    document.getElementById("auth-screen").classList.add("hidden");
+    document.getElementById("app-shell").classList.remove("hidden");
 
-  setInterval(() => renderMessages(false), 60000);
+    bindAppListeners();
+    // Nur das Nötigste beim Start laden (minimaler Egress!)
+    await Promise.all([loadSettings(), loadClassMembers(), loadMessages()]);
+    setupRealtime();
+  } catch (err) {
+    initializedUserId = null;
+    await sb.auth.signOut();
+    showAuthError("Profil konnte nicht geladen werden: " + (err.message || err));
+  }
 }
 
 applyTheme(localStorage.getItem("chat_theme") || "theme-dark");
 setupAuthUI();
 updateBreakCountdown();
 setInterval(updateBreakCountdown, 1000);
+setInterval(() => {
+  if (currentUser) renderMessages(false);
+}, 60000);
 
 sb.auth.onAuthStateChange((_event, session) => {
   if (session) {
     initAuthenticatedApp(session);
   } else {
+    initializedUserId = null;
     currentUser = null;
     currentProfile = null;
+    if (presenceChannel) sb.removeChannel(presenceChannel);
+    if (dbChannel) sb.removeChannel(dbChannel);
     document.getElementById("app-shell").classList.add("hidden");
     document.getElementById("auth-screen").classList.remove("hidden");
   }
