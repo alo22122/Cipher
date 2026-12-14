@@ -242,16 +242,26 @@
             <button id="btn-clear-meta" class="text-red-400 font-bold ml-3 px-2 py-0.5 rounded-lg hover:bg-white/5">✕</button>
           </div>
 
-          <!-- Sticker & GIF Picker -->
-          <div id="sticker-picker" class="hidden surface-card border-t border-theme p-3.5 max-h-72 overflow-y-auto space-y-3">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-bold uppercase tracking-wider text-muted">GIFs & Sticker</span>
-              <div class="flex items-center gap-1.5">
-                <button type="button" id="btn-toggle-request-gif" class="text-xs px-2.5 py-1 rounded-lg btn-accent font-bold">＋ GIF vorschlagen</button>
-                <button type="button" id="btn-close-stickers" class="text-xs px-2.5 py-1 rounded-lg surface-elevated border border-theme">✕</button>
-              </div>
+          <!-- Discord-Style GIF & Sticker Picker -->
+          <div id="sticker-picker" class="hidden surface-card border-t border-theme p-3.5 max-h-80 flex flex-col gap-2.5">
+            <div class="flex items-center gap-2 shrink-0">
+              <input id="gif-search-input" type="search" placeholder="🔍 GIFs suchen (z. B. lachen, schule, katze, alarm, fail)..." class="input-field flex-1 rounded-xl px-3.5 py-2 text-xs sm:text-sm" />
+              <button type="button" id="btn-toggle-request-gif" class="text-xs px-3 py-2 rounded-xl btn-accent font-bold shrink-0">＋ Vorschlagen</button>
+              <button type="button" id="btn-close-stickers" class="text-xs px-3 py-2 rounded-xl surface-elevated border border-theme shrink-0">✕</button>
             </div>
-            <div id="gif-request-form" class="hidden surface-elevated border border-theme rounded-xl p-3 space-y-2">
+
+            <!-- Kategorien wie in Discord -->
+            <div id="gif-cat-tabs" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+              <button type="button" data-gif-cat="trending" class="gif-cat-btn active-gif-cat text-xs font-bold px-3 py-1.5 rounded-xl surface-elevated border border-theme shrink-0">🔥 Beliebt</button>
+              <button type="button" data-gif-cat="class" class="gif-cat-btn text-xs font-bold px-3 py-1.5 rounded-xl surface-elevated border border-theme shrink-0">⭐ Klasse</button>
+              <button type="button" data-gif-cat="laugh" class="gif-cat-btn text-xs font-bold px-3 py-1.5 rounded-xl surface-elevated border border-theme shrink-0">😂 Lachen</button>
+              <button type="button" data-gif-cat="school" class="gif-cat-btn text-xs font-bold px-3 py-1.5 rounded-xl surface-elevated border border-theme shrink-0">🏫 Schule</button>
+              <button type="button" data-gif-cat="shock" class="gif-cat-btn text-xs font-bold px-3 py-1.5 rounded-xl surface-elevated border border-theme shrink-0">😱 Schock</button>
+              <button type="button" data-gif-cat="vibes" class="gif-cat-btn text-xs font-bold px-3 py-1.5 rounded-xl surface-elevated border border-theme shrink-0">😎 Vibes</button>
+              <button type="button" data-gif-cat="party" class="gif-cat-btn text-xs font-bold px-3 py-1.5 rounded-xl surface-elevated border border-theme shrink-0">🎉 Party</button>
+            </div>
+
+            <div id="gif-request-form" class="hidden surface-elevated border border-theme rounded-xl p-3 space-y-2 shrink-0">
               <div class="text-xs font-bold text-accent">📩 Neues GIF / Sticker vorschlagen (Admin prüft es)</div>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input id="req-gif-title" type="text" placeholder="Name (z. B. Alarm!)" class="input-field rounded-lg px-3 py-2 text-xs" />
@@ -265,7 +275,9 @@
                 <button type="button" id="btn-submit-gif-request" class="px-3.5 py-1.5 rounded-lg text-xs font-bold btn-accent">Vorschlag senden</button>
               </div>
             </div>
-            <div id="sticker-grid" class="grid grid-cols-4 sm:grid-cols-6 gap-2.5"></div>
+
+            <div id="gif-search-status" class="hidden text-[11px] text-muted px-1 shrink-0"></div>
+            <div id="sticker-grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 overflow-y-auto flex-1 pr-0.5"></div>
           </div>
 
           <!-- Eingabe-Leiste (iPad-Touch-optimiert) -->
@@ -274,7 +286,7 @@
               <!-- Versteckter Datei-Input für Fotos (iPad Galerie & Kamera) -->
               <input id="photo-input" type="file" accept="image/*" class="hidden" />
               <button type="button" id="btn-upload-photo" class="text-xs font-semibold px-3 py-2 rounded-xl surface-elevated border border-theme active:scale-95 transition shrink-0">📷 Foto</button>
-              <button type="button" id="btn-open-stickers" class="text-xs font-semibold px-3 py-2 rounded-xl surface-elevated border border-theme active:scale-95 transition shrink-0">🎨 Sticker</button>
+              <button type="button" id="btn-open-stickers" class="text-xs font-semibold px-3 py-2 rounded-xl surface-elevated border border-theme active:scale-95 transition shrink-0">🎞️ GIFs</button>
               <button type="button" id="btn-icebreaker" class="text-xs font-semibold px-3 py-2 rounded-xl surface-elevated border border-theme active:scale-95 transition shrink-0">🎲 Frage</button>
               <button type="button" id="btn-add-icebreaker" class="text-xs font-semibold px-2.5 py-2 rounded-xl surface-elevated border border-theme active:scale-95 transition shrink-0" title="Eigene Zufallsfrage hinzufügen">＋</button>
               <div class="flex items-center gap-1.5 ml-auto shrink-0">
@@ -373,6 +385,11 @@
 
             <div class="surface-card border border-theme rounded-2xl p-5 space-y-3">
               <h3 class="font-bold text-xs uppercase tracking-wider text-muted">GIFs & Sticker verwalten</h3>
+              <div class="surface-elevated border border-theme rounded-xl p-3 flex flex-wrap items-center gap-2">
+                <span class="text-xs font-bold text-muted shrink-0">🔍 Discord Live-Suche (Giphy API Key, optional):</span>
+                <input id="admin-giphy-key" type="text" placeholder="Kostenloser Giphy API Key (developers.giphy.com)" class="input-field flex-1 min-w-[200px] rounded-lg px-3 py-1.5 text-xs" />
+                <button id="admin-save-giphy-key" class="px-3 py-1.5 rounded-lg text-xs font-bold btn-accent">Speichern</button>
+              </div>
               <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
                 <input id="admin-sticker-title" type="text" placeholder="Name" class="input-field rounded-xl px-3.5 py-2.5 text-xs" />
                 <input id="admin-sticker-url" type="url" placeholder="Giphy-Link oder Bild-URL (https://...)" class="input-field rounded-xl px-3.5 py-2.5 text-xs sm:col-span-2" />
@@ -414,6 +431,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

@@ -125,7 +125,8 @@ body.app-body {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
 }
 
-.theme-btn.active-theme {
+.theme-btn.active-theme,
+.gif-cat-btn.active-gif-cat {
   border-color: var(--accent);
   background-color: var(--accent);
   color: var(--accent-text);
