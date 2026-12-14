@@ -125,6 +125,24 @@ function usernameToInternalEmail(username) {
   return `${safe}@cipherchat.app`;
 }
 
+// Wandelt normale Giphy-Links (z.B. https://giphy.com/gifs/alarm-alerta-romuloroyo-5yP9nav89beODJHSS9) automatisch in echte GIF-URLs um
+function normalizeMediaUrl(rawUrl) {
+  const url = (rawUrl || "").trim();
+  if (!url) return "";
+
+  // Giphy Seiten-Links: giphy.com/gifs/...-<ID>, giphy.com/stickers/...-<ID>, giphy.com/embed/<ID>
+  const giphyEmbed = url.match(/giphy\.com\/embed\/([a-zA-Z0-9]+)/i);
+  if (giphyEmbed) return `https://media.giphy.com/media/${giphyEmbed[1]}/giphy.gif`;
+
+  const giphyPage = url.match(/giphy\.com\/(?:gifs|stickers)\/(?:[^/?#]*-)?([a-zA-Z0-9]+)(?:[/?#]|$)/i);
+  if (giphyPage) return `https://media.giphy.com/media/${giphyPage[1]}/giphy.gif`;
+
+  const iGiphy = url.match(/i\.giphy\.com\/(?:media\/)?([a-zA-Z0-9]+)/i);
+  if (iGiphy) return `https://media.giphy.com/media/${iGiphy[1]}/giphy.gif`;
+
+  return url;
+}
+
 // Extrem Egress-sparende Foto-Komprimierung (4 MB iPad-Foto -> ~25-55 KB!)
 function compressPhotoForChat(file) {
   return new Promise((resolve, reject) => {
@@ -501,13 +519,14 @@ async function ensureIcebreakersLoaded() {
 async function ensureRankingsLoaded() {
   if (loadedTabs.rankings) return;
   const [rRes, vRes] = await Promise.all([
-    sb.from("rankings").select("id,title,description,is_active").eq("is_active", true).order("created_at", { ascending: false }),
+    sb.from("rankings").select("id,title,description,is_active").order("created_at", { ascending: false }),
     sb.from("ranking_votes").select("id,ranking_id,user_id,nominee_name"),
   ]);
   rankings = rRes.data || [];
   rankingVotes = vRes.data || [];
   loadedTabs.rankings = true;
   renderRankings();
+  renderAdminRankings();
 }
 
 async function ensurePollsLoaded() {
@@ -755,12 +774,13 @@ window.deleteMessage = async function (messageId) {
 // ============================================================
 function renderRankings() {
   const list = document.getElementById("rankings-list");
-  if (rankings.length === 0) {
+  const activeRankings = rankings.filter((r) => r.is_active);
+  if (activeRankings.length === 0) {
     list.innerHTML = `<div class="text-sm text-muted">Aktuell laufen keine Klassen-Rankings.</div>`;
     return;
   }
 
-  list.innerHTML = rankings
+  list.innerHTML = activeRankings
     .map((r) => {
       const votes = rankingVotes.filter((v) => v.ranking_id === r.id);
       const myVote = votes.find((v) => v.user_id === currentUser.id);
@@ -792,15 +812,25 @@ function renderRankings() {
       const voteForm = myVote
         ? `<div class="text-xs text-emerald-400 font-semibold pt-2">✅ Du hast abgestimmt für: ${escapeHtml(myVote.nominee_name)}</div>`
         : `<div class="flex gap-2 pt-2">
-             <input id="rank-input-${r.id}" type="text" placeholder="Name eines Mitschülers eingeben..." class="input-field flex-1 rounded-lg px-3 py-1.5 text-xs" />
-             <button onclick="voteRanking('${r.id}')" class="px-3 py-1.5 rounded-lg text-xs font-semibold btn-accent">Abstimmen</button>
+             <input id="rank-input-${r.id}" type="text" placeholder="Name eines Mitschülers eingeben..." class="input-field flex-1 rounded-xl px-3.5 py-2 text-xs" />
+             <button onclick="voteRanking('${r.id}')" class="px-3.5 py-2 rounded-xl text-xs font-bold btn-accent">Abstimmen</button>
            </div>`;
 
+      const adminControls = currentProfile?.is_admin
+        ? `<div class="flex items-center gap-1.5 shrink-0">
+             <button onclick="adminEditRanking('${r.id}')" class="text-xs px-2 py-1 rounded-lg surface-elevated border border-theme" title="Bearbeiten">✏️</button>
+             <button onclick="adminDeleteRanking('${r.id}')" class="text-xs px-2 py-1 rounded-lg surface-elevated border border-theme text-red-400" title="Löschen">🗑️</button>
+           </div>`
+        : "";
+
       return `
-        <div class="surface-card border border-theme rounded-xl p-4 space-y-3">
-          <div>
-            <h3 class="font-bold text-base">${escapeHtml(r.title)}</h3>
-            ${r.description ? `<p class="text-xs text-muted">${escapeHtml(r.description)}</p>` : ""}
+        <div class="surface-card border border-theme rounded-2xl p-4 space-y-3">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <h3 class="font-bold text-base">${escapeHtml(r.title)}</h3>
+              ${r.description ? `<p class="text-xs text-muted">${escapeHtml(r.description)}</p>` : ""}
+            </div>
+            ${adminControls}
           </div>
           <div class="space-y-2">${barsHtml}</div>
           ${voteForm}
@@ -955,8 +985,134 @@ async function loadAdminAudit() {
     .join("");
 }
 
+let stickerRequests = [];
+
 window.adminDeleteSticker = async function (id) {
   await sb.from("stickers").delete().eq("id", id);
+};
+
+async function loadAdminStickerRequests() {
+  if (!currentProfile?.is_admin) return;
+  const { data, error } = await sb
+    .from("sticker_requests")
+    .select("id,title,url,category,requester_name,created_at")
+    .order("created_at", { ascending: false });
+  if (error) {
+    const box = document.getElementById("admin-sticker-requests");
+    if (box) box.innerHTML = `<div class="text-xs text-red-400 col-span-full">Tabelle sticker_requests fehlt noch – führe das kurze SQL-Update aus.</div>`;
+    return;
+  }
+  stickerRequests = data || [];
+  renderAdminStickerRequests();
+}
+
+function renderAdminStickerRequests() {
+  const box = document.getElementById("admin-sticker-requests");
+  if (!box) return;
+  if (stickerRequests.length === 0) {
+    box.innerHTML = `<div class="text-xs text-muted col-span-full">Keine offenen GIF- oder Sticker-Vorschläge.</div>`;
+    return;
+  }
+
+  box.innerHTML = stickerRequests
+    .map(
+      (req) => `
+      <div class="surface-elevated border border-theme rounded-xl p-3 flex flex-col gap-2">
+        <img src="${escapeHtml(req.url)}" alt="${escapeHtml(req.title)}" class="h-24 w-full object-contain rounded-lg bg-black/20" loading="lazy" />
+        <div class="text-xs">
+          <div class="font-bold truncate">${escapeHtml(req.title)} <span class="text-muted">(${escapeHtml(req.category)})</span></div>
+          <div class="text-[11px] text-muted">von ${escapeHtml(req.requester_name)}</div>
+        </div>
+        <div class="grid grid-cols-2 gap-1.5 mt-auto">
+          <button onclick="adminApproveStickerRequest('${req.id}')" class="py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white">✅ Freigeben</button>
+          <button onclick="adminRejectStickerRequest('${req.id}')" class="py-1.5 rounded-lg text-xs font-bold bg-red-600/80 hover:bg-red-700 text-white">❌ Ablehnen</button>
+        </div>
+      </div>`
+    )
+    .join("");
+}
+
+window.adminApproveStickerRequest = async function (reqId) {
+  const req = stickerRequests.find((r) => r.id === reqId);
+  if (!req) return;
+  const { error } = await sb.from("stickers").insert({
+    title: req.title,
+    url: req.url,
+    category: req.category,
+    created_by: currentUser.id,
+  });
+  if (error) return alert("Fehler beim Freigeben: " + error.message);
+  await sb.from("sticker_requests").delete().eq("id", reqId);
+  stickerRequests = stickerRequests.filter((r) => r.id !== reqId);
+  renderAdminStickerRequests();
+};
+
+window.adminRejectStickerRequest = async function (reqId) {
+  await sb.from("sticker_requests").delete().eq("id", reqId);
+  stickerRequests = stickerRequests.filter((r) => r.id !== reqId);
+  renderAdminStickerRequests();
+};
+
+function renderAdminRankings() {
+  const list = document.getElementById("admin-rankings-list");
+  if (!list || !currentProfile?.is_admin) return;
+  if (rankings.length === 0) {
+    list.innerHTML = `<div class="text-xs text-muted">Noch keine Wochen-Rankings vorhanden.</div>`;
+    return;
+  }
+
+  list.innerHTML = rankings
+    .map(
+      (r) => `
+      <div class="surface-elevated border border-theme rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
+        <div class="min-w-0 flex-1">
+          <div class="font-bold truncate">${r.is_active ? "🟢" : "⏸️"} ${escapeHtml(r.title)}</div>
+          ${r.description ? `<div class="text-[11px] text-muted truncate">${escapeHtml(r.description)}</div>` : ""}
+        </div>
+        <div class="flex items-center gap-1 shrink-0">
+          <button onclick="adminEditRanking('${r.id}')" class="px-2 py-1 rounded-lg surface-card border border-theme" title="Bearbeiten">✏️</button>
+          <button onclick="adminToggleRanking('${r.id}', ${!r.is_active})" class="px-2 py-1 rounded-lg surface-card border border-theme" title="${r.is_active ? "Pausieren" : "Aktivieren"}">${r.is_active ? "⏸️" : "▶️"}</button>
+          <button onclick="adminDeleteRanking('${r.id}')" class="px-2 py-1 rounded-lg surface-card border border-theme text-red-400" title="Löschen">🗑️</button>
+        </div>
+      </div>`
+    )
+    .join("");
+}
+
+window.adminEditRanking = async function (id) {
+  const r = rankings.find((x) => x.id === id);
+  if (!r) return;
+  const newTitle = prompt("Neuer Titel für das Wochen-Ranking:", r.title);
+  if (newTitle === null || !newTitle.trim()) return;
+  const newDesc = prompt("Neue Beschreibung (optional):", r.description || "");
+  if (newDesc === null) return;
+  const { error } = await sb
+    .from("rankings")
+    .update({ title: newTitle.trim(), description: newDesc.trim() })
+    .eq("id", id);
+  if (error) return alert("Fehler beim Bearbeiten: " + error.message);
+  r.title = newTitle.trim();
+  r.description = newDesc.trim();
+  renderRankings();
+  renderAdminRankings();
+};
+
+window.adminToggleRanking = async function (id, nextActive) {
+  const { error } = await sb.from("rankings").update({ is_active: nextActive }).eq("id", id);
+  if (error) return alert(error.message);
+  const r = rankings.find((x) => x.id === id);
+  if (r) r.is_active = nextActive;
+  renderRankings();
+  renderAdminRankings();
+};
+
+window.adminDeleteRanking = async function (id) {
+  if (!confirm("Dieses Wochen-Ranking inklusive aller Stimmen wirklich löschen?")) return;
+  const { error } = await sb.from("rankings").delete().eq("id", id);
+  if (error) return alert("Fehler beim Löschen: " + error.message);
+  rankings = rankings.filter((r) => r.id !== id);
+  renderRankings();
+  renderAdminRankings();
 };
 
 // ============================================================
@@ -1044,21 +1200,50 @@ function setupRealtime() {
     })
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "stickers" }, (p) => {
       if (!loadedTabs.stickers) return;
-      stickers.unshift(p.new);
-      renderStickers();
+      if (!stickers.some((s) => s.id === p.new.id)) {
+        stickers.unshift(p.new);
+        renderStickers();
+      }
     })
     .on("postgres_changes", { event: "DELETE", schema: "public", table: "stickers" }, (p) => {
       if (!loadedTabs.stickers) return;
       stickers = stickers.filter((s) => s.id !== p.old.id);
       renderStickers();
     })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "sticker_requests" }, (p) => {
+      if (!currentProfile?.is_admin) return;
+      if (!stickerRequests.some((r) => r.id === p.new.id)) {
+        stickerRequests.unshift(p.new);
+        renderAdminStickerRequests();
+      }
+    })
+    .on("postgres_changes", { event: "DELETE", schema: "public", table: "sticker_requests" }, (p) => {
+      stickerRequests = stickerRequests.filter((r) => r.id !== p.old.id);
+      renderAdminStickerRequests();
+    })
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "icebreakers" }, (p) => {
       if (loadedTabs.icebreakers) icebreakers.push(p.new);
     })
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "rankings" }, (p) => {
       if (!loadedTabs.rankings) return;
-      rankings.unshift(p.new);
+      if (!rankings.some((r) => r.id === p.new.id)) {
+        rankings.unshift(p.new);
+        renderRankings();
+        renderAdminRankings();
+      }
+    })
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "rankings" }, (p) => {
+      if (!loadedTabs.rankings) return;
+      const idx = rankings.findIndex((r) => r.id === p.new.id);
+      if (idx !== -1) rankings[idx] = p.new;
       renderRankings();
+      renderAdminRankings();
+    })
+    .on("postgres_changes", { event: "DELETE", schema: "public", table: "rankings" }, (p) => {
+      if (!loadedTabs.rankings) return;
+      rankings = rankings.filter((r) => r.id !== p.old.id);
+      renderRankings();
+      renderAdminRankings();
     })
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "ranking_votes" }, (p) => {
       if (!loadedTabs.rankings) return;
@@ -1135,8 +1320,13 @@ function bindAppListeners() {
       if (target === "polls") await ensurePollsLoaded();
       if (target === "confessions") await ensureConfessionsLoaded();
       if (target === "admin") {
-        await ensureStickersLoaded();
-        await loadAdminAudit();
+        await Promise.all([
+          ensureStickersLoaded(),
+          ensureRankingsLoaded(),
+          loadAdminStickerRequests(),
+          loadAdminAudit(),
+        ]);
+        renderAdminRankings();
       }
     });
   });
@@ -1250,6 +1440,35 @@ function bindAppListeners() {
   });
   document.getElementById("btn-close-stickers").addEventListener("click", () => picker.classList.add("hidden"));
 
+  const gifReqForm = document.getElementById("gif-request-form");
+  document.getElementById("btn-toggle-request-gif").addEventListener("click", () => {
+    gifReqForm.classList.toggle("hidden");
+  });
+
+  document.getElementById("btn-submit-gif-request").addEventListener("click", async () => {
+    const title = document.getElementById("req-gif-title").value.trim();
+    const rawUrl = document.getElementById("req-gif-url").value.trim();
+    const category = document.getElementById("req-gif-cat").value;
+    const url = normalizeMediaUrl(rawUrl);
+    if (!title || !url) return alert("Bitte Name und Giphy-Link / Bild-URL eingeben.");
+
+    const { error } = await sb.from("sticker_requests").insert({
+      title,
+      url,
+      category,
+      requested_by: currentUser.id,
+      requester_name: getCurrentDisplayName(),
+    });
+    if (error) {
+      alert("Vorschlag konnte nicht gesendet werden: " + error.message);
+      return;
+    }
+    document.getElementById("req-gif-title").value = "";
+    document.getElementById("req-gif-url").value = "";
+    gifReqForm.classList.add("hidden");
+    alert("✅ Dein GIF-Vorschlag wurde an den Admin gesendet!");
+  });
+
   document.getElementById("btn-icebreaker").addEventListener("click", async () => {
     await ensureIcebreakersLoaded();
     if (icebreakers.length === 0) return alert("Noch keine Zufallsfragen in der Datenbank.");
@@ -1314,9 +1533,10 @@ function bindAppListeners() {
 
   document.getElementById("admin-add-sticker").addEventListener("click", async () => {
     const title = document.getElementById("admin-sticker-title").value.trim();
-    const url = document.getElementById("admin-sticker-url").value.trim();
+    const rawUrl = document.getElementById("admin-sticker-url").value.trim();
+    const url = normalizeMediaUrl(rawUrl);
     const category = document.getElementById("admin-sticker-cat").value;
-    if (!title || !url) return alert("Bitte Name und URL angeben.");
+    if (!title || !url) return alert("Bitte Name und Giphy-Link / URL angeben.");
     const { error } = await sb.from("stickers").insert({ title, url, category, created_by: currentUser.id });
     if (error) alert(error.message);
     else {
@@ -1324,6 +1544,8 @@ function bindAppListeners() {
       document.getElementById("admin-sticker-url").value = "";
     }
   });
+
+  document.getElementById("admin-refresh-requests")?.addEventListener("click", loadAdminStickerRequests);
 
   document.getElementById("admin-create-ranking").addEventListener("click", async () => {
     const title = document.getElementById("admin-ranking-title").value.trim();

@@ -455,6 +455,31 @@ CREATE POLICY "Beichten-Reaktionen hinzufügen" ON public.confession_reactions
 CREATE POLICY "Beichten-Reaktionen entfernen" ON public.confession_reactions
   FOR DELETE TO authenticated USING (auth.uid() = user_id OR public.is_admin());
 
+-- GIF & STICKER VORSCHLÄGE (User beantragt -> Admin genehmigt)
+CREATE TABLE IF NOT EXISTS public.sticker_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  title TEXT NOT NULL,
+  url TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN ('gif', 'sticker')) DEFAULT 'gif',
+  requested_by UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  requester_name TEXT NOT NULL DEFAULT 'Anonym',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.sticker_requests ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Eigene Vorschläge oder Admin lesen" ON public.sticker_requests
+  FOR SELECT TO authenticated
+  USING (requested_by = auth.uid() OR public.is_admin());
+
+CREATE POLICY "Jeder darf GIF/Sticker vorschlagen" ON public.sticker_requests
+  FOR INSERT TO authenticated
+  WITH CHECK (auth.uid() = requested_by);
+
+CREATE POLICY "Admin darf Vorschläge löschen" ON public.sticker_requests
+  FOR DELETE TO authenticated
+  USING (public.is_admin() OR auth.uid() = requested_by);
+
 -- 4. STARTDATEN EINFÜGEN
 -- ------------------------------------------------------------
 
@@ -475,6 +500,7 @@ INSERT INTO public.icebreakers (question) VALUES
 ON CONFLICT DO NOTHING;
 
 INSERT INTO public.stickers (title, url, category) VALUES
+  ('Alarm!', 'https://media.giphy.com/media/5yP9nav89beODJHSS9/giphy.gif', 'gif'),
   ('Mind Blown', 'https://media.giphy.com/media/xT0xeJpnrWC4XWblEk/giphy.gif', 'gif'),
   ('Cat Vibing', 'https://media.giphy.com/media/GeimqsH0TLDt4tScGw/giphy.gif', 'gif'),
   ('This is Fine', 'https://media.giphy.com/media/QMHoU66sBXqqLqYvGO/giphy.gif', 'gif'),
@@ -498,6 +524,7 @@ ALTER PUBLICATION supabase_realtime ADD TABLE
   public.message_reactions,
   public.app_settings,
   public.stickers,
+  public.sticker_requests,
   public.icebreakers,
   public.rankings,
   public.ranking_votes,

@@ -243,10 +243,27 @@
           </div>
 
           <!-- Sticker & GIF Picker -->
-          <div id="sticker-picker" class="hidden surface-card border-t border-theme p-3.5 max-h-60 overflow-y-auto">
-            <div class="flex items-center justify-between mb-2.5">
+          <div id="sticker-picker" class="hidden surface-card border-t border-theme p-3.5 max-h-72 overflow-y-auto space-y-3">
+            <div class="flex items-center justify-between gap-2">
               <span class="text-xs font-bold uppercase tracking-wider text-muted">GIFs & Sticker</span>
-              <button id="btn-close-stickers" class="text-xs px-2.5 py-1 rounded-lg surface-elevated border border-theme">Schließen ✕</button>
+              <div class="flex items-center gap-1.5">
+                <button type="button" id="btn-toggle-request-gif" class="text-xs px-2.5 py-1 rounded-lg btn-accent font-bold">＋ GIF vorschlagen</button>
+                <button type="button" id="btn-close-stickers" class="text-xs px-2.5 py-1 rounded-lg surface-elevated border border-theme">✕</button>
+              </div>
+            </div>
+            <div id="gif-request-form" class="hidden surface-elevated border border-theme rounded-xl p-3 space-y-2">
+              <div class="text-xs font-bold text-accent">📩 Neues GIF / Sticker vorschlagen (Admin prüft es)</div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input id="req-gif-title" type="text" placeholder="Name (z. B. Alarm!)" class="input-field rounded-lg px-3 py-2 text-xs" />
+                <input id="req-gif-url" type="url" placeholder="Giphy-Link oder Bild-URL" class="input-field rounded-lg px-3 py-2 text-xs sm:col-span-2" />
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <select id="req-gif-cat" class="input-field rounded-lg px-2.5 py-1.5 text-xs">
+                  <option value="gif">GIF</option>
+                  <option value="sticker">Sticker</option>
+                </select>
+                <button type="button" id="btn-submit-gif-request" class="px-3.5 py-1.5 rounded-lg text-xs font-bold btn-accent">Vorschlag senden</button>
+              </div>
             </div>
             <div id="sticker-grid" class="grid grid-cols-4 sm:grid-cols-6 gap-2.5"></div>
           </div>
@@ -337,18 +354,28 @@
               </div>
 
               <div class="surface-card border border-theme rounded-2xl p-5 space-y-2.5">
-                <h3 class="font-bold text-xs uppercase tracking-wider text-muted">Neues Klassen-Ranking</h3>
+                <h3 class="font-bold text-xs uppercase tracking-wider text-muted">Wochen-Rankings erstellen & verwalten</h3>
                 <input id="admin-ranking-title" type="text" placeholder="Titel (z. B. Wer schläft im Unterricht ein?)" class="input-field w-full rounded-xl px-3.5 py-2.5 text-xs" />
                 <input id="admin-ranking-desc" type="text" placeholder="Kurze Beschreibung" class="input-field w-full rounded-xl px-3.5 py-2.5 text-xs" />
                 <button id="admin-create-ranking" class="px-4 py-2.5 rounded-xl text-xs font-bold btn-accent">🏆 Ranking veröffentlichen</button>
+                <div id="admin-rankings-list" class="space-y-2 pt-2 max-h-48 overflow-y-auto"></div>
               </div>
+            </div>
+
+            <!-- GIF-Vorschläge von Mitschülern (Freigabe) -->
+            <div class="surface-card border border-theme rounded-2xl p-5 space-y-3">
+              <div class="flex items-center justify-between">
+                <h3 class="font-bold text-xs uppercase tracking-wider text-amber-400">📩 GIF- & Sticker-Vorschläge (Warten auf Freigabe)</h3>
+                <button id="admin-refresh-requests" class="text-xs px-3 py-1.5 rounded-xl surface-elevated border border-theme font-semibold">Aktualisieren</button>
+              </div>
+              <div id="admin-sticker-requests" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3"></div>
             </div>
 
             <div class="surface-card border border-theme rounded-2xl p-5 space-y-3">
               <h3 class="font-bold text-xs uppercase tracking-wider text-muted">GIFs & Sticker verwalten</h3>
               <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
                 <input id="admin-sticker-title" type="text" placeholder="Name" class="input-field rounded-xl px-3.5 py-2.5 text-xs" />
-                <input id="admin-sticker-url" type="url" placeholder="Bild-URL (https://...)" class="input-field rounded-xl px-3.5 py-2.5 text-xs sm:col-span-2" />
+                <input id="admin-sticker-url" type="url" placeholder="Giphy-Link oder Bild-URL (https://...)" class="input-field rounded-xl px-3.5 py-2.5 text-xs sm:col-span-2" />
                 <div class="flex gap-2">
                   <select id="admin-sticker-cat" class="input-field rounded-xl px-2.5 py-2.5 text-xs flex-1">
                     <option value="gif">GIF</option>
@@ -387,6 +414,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>
