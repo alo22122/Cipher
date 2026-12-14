@@ -1,0 +1,504 @@
+-- ============================================================
+-- CIPHER KLASSEN-CHAT: KOMPLETTES SUPABASE SCHEMA & RLS SETUP
+-- ============================================================
+
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+
+-- 1. TABELLEN ERSTELLEN
+-- ------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS public.profiles (
+  id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  real_name TEXT NOT NULL,
+  anon_name TEXT NOT NULL,
+  avatar_color TEXT NOT NULL DEFAULT '#5865F2',
+  is_anonymous BOOLEAN NOT NULL DEFAULT TRUE,
+  is_admin BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  sender_name TEXT NOT NULL,
+  sender_color TEXT NOT NULL DEFAULT '#5865F2',
+  is_anonymous BOOLEAN NOT NULL DEFAULT TRUE,
+  content TEXT NOT NULL DEFAULT '',
+  media_url TEXT,
+  is_icebreaker BOOLEAN NOT NULL DEFAULT FALSE,
+  reply_to_id UUID REFERENCES public.messages(id) ON DELETE SET NULL,
+  reply_preview_name TEXT,
+  reply_preview_text TEXT,
+  whisper_to_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE,
+  whisper_to_name TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.message_reactions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  message_id UUID NOT NULL REFERENCES public.messages(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  emoji TEXT NOT NULL CHECK (emoji IN ('😂', '💀', '❤️', '🔥', '👍')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (message_id, user_id, emoji)
+);
+
+CREATE TABLE IF NOT EXISTS public.stickers (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  title TEXT NOT NULL,
+  url TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN ('gif', 'sticker')) DEFAULT 'sticker',
+  created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.icebreakers (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  question TEXT NOT NULL,
+  created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.rankings (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  title TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.ranking_votes (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  ranking_id UUID NOT NULL REFERENCES public.rankings(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  nominee_name TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (ranking_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS public.polls (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  question TEXT NOT NULL,
+  options JSONB NOT NULL,
+  created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  creator_display_name TEXT NOT NULL DEFAULT 'Anonym',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.poll_votes (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  poll_id UUID NOT NULL REFERENCES public.polls(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  option_index INT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (poll_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS public.confessions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  content TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.confession_reactions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  confession_id UUID NOT NULL REFERENCES public.confessions(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  emoji TEXT NOT NULL CHECK (emoji IN ('❤️', '😢', '😂', '🤯', '🫂')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (confession_id, user_id, emoji)
+);
+
+-- 2. HILFSFUNKTIONEN & TRIGGER (SECURITY DEFINER)
+-- ------------------------------------------------------------
+
+CREATE OR REPLACE FUNCTION public.is_admin()
+RETURNS BOOLEAN
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT COALESCE(
+    (SELECT is_admin FROM public.profiles WHERE id = auth.uid()),
+    FALSE
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_chat_frozen()
+RETURNS BOOLEAN
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT COALESCE(
+    (SELECT value = 'true' FROM public.app_settings WHERE key = 'chat_frozen'),
+    FALSE
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.check_class_password(input_pw TEXT)
+RETURNS BOOLEAN
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.app_settings
+    WHERE key = 'class_password' AND value = input_pw
+  );
+$$;
+
+GRANT EXECUTE ON FUNCTION public.check_class_password(TEXT) TO anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.get_class_members()
+RETURNS TABLE (
+  id UUID,
+  visible_name TEXT,
+  avatar_color TEXT,
+  is_anonymous BOOLEAN
+)
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT
+    p.id,
+    CASE WHEN p.is_anonymous THEN p.anon_name ELSE p.real_name END AS visible_name,
+    p.avatar_color,
+    p.is_anonymous
+  FROM public.profiles p
+  ORDER BY visible_name ASC;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.get_class_members() TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.admin_get_message_audit()
+RETURNS TABLE (
+  message_id UUID,
+  created_at TIMESTAMPTZ,
+  sender_name TEXT,
+  is_anonymous BOOLEAN,
+  real_name TEXT,
+  email TEXT,
+  content TEXT,
+  media_url TEXT,
+  whisper_to_name TEXT
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Zugriff verweigert: Nur für Admins.';
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    m.id,
+    m.created_at,
+    m.sender_name,
+    m.is_anonymous,
+    p.real_name,
+    p.email,
+    m.content,
+    m.media_url,
+    m.whisper_to_name
+  FROM public.messages m
+  JOIN public.profiles p ON p.id = m.user_id
+  ORDER BY m.created_at DESC
+  LIMIT 150;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.admin_get_message_audit() TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.admin_get_confession_audit()
+RETURNS TABLE (
+  confession_id UUID,
+  created_at TIMESTAMPTZ,
+  real_name TEXT,
+  email TEXT,
+  content TEXT
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Zugriff verweigert: Nur für Admins.';
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    c.id,
+    c.created_at,
+    p.real_name,
+    p.email,
+    c.content
+  FROM public.confessions c
+  JOIN public.profiles p ON p.id = c.user_id
+  ORDER BY c.created_at DESC
+  LIMIT 100;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.admin_get_confession_audit() TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.admin_clear_chat()
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Zugriff verweigert: Nur für Admins.';
+  END IF;
+  DELETE FROM public.messages;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.admin_clear_chat() TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  adjectives TEXT[] := ARRAY[
+    'Schlafender', 'Fliegender', 'Verwirrter', 'Turbo', 'Heimlicher',
+    'Tanzender', 'Epischer', 'Knuspriger', 'Müder', 'Wilder',
+    'Legendärer', 'Unsichtbarer', 'Lachender', 'Grimmiger', 'Hyper'
+  ];
+  nouns TEXT[] := ARRAY[
+    'Döner', 'Kaktus', 'Toaster', 'Pinguin', 'Kartoffel-King',
+    'Lama', 'Biber', 'Brokkoli', 'Ninja', 'Keks',
+    'Waschbär', 'Stuhl', 'Geist', 'Panda', 'Krake'
+  ];
+  colors TEXT[] := ARRAY[
+    '#5865F2', '#57F287', '#FEE75C', '#EB459E', '#ED4245',
+    '#00B0F4', '#F47B67', '#9B59B6', '#1ABC9C', '#E67E22'
+  ];
+  rand_name TEXT;
+  rand_color TEXT;
+BEGIN
+  rand_name := adjectives[1 + floor(random() * array_length(adjectives, 1))::INT]
+               || ' ' ||
+               nouns[1 + floor(random() * array_length(nouns, 1))::INT];
+  rand_color := colors[1 + floor(random() * array_length(colors, 1))::INT];
+
+  INSERT INTO public.profiles (id, email, real_name, anon_name, avatar_color, is_anonymous)
+  VALUES (
+    NEW.id,
+    NEW.email,
+    COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'real_name'), ''), 'Mitschüler'),
+    rand_name,
+    rand_color,
+    TRUE
+  );
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+CREATE TRIGGER on_auth_user_created
+  AFTER INSERT ON auth.users
+  FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
+
+-- 3. ROW LEVEL SECURITY (RLS) AKTIVIEREN & POLICIES
+-- ------------------------------------------------------------
+
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.message_reactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.stickers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.icebreakers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rankings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ranking_votes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.polls ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.poll_votes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.confessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.confession_reactions ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Eigenes Profil oder Admin lesen" ON public.profiles
+  FOR SELECT TO authenticated
+  USING (id = auth.uid() OR public.is_admin());
+
+CREATE POLICY "Eigenes Profil aktualisieren (ohne is_admin)" ON public.profiles
+  FOR UPDATE TO authenticated
+  USING (id = auth.uid())
+  WITH CHECK (id = auth.uid() AND is_admin = (SELECT p.is_admin FROM public.profiles p WHERE p.id = auth.uid()));
+
+CREATE POLICY "Settings lesen (ohne Passwort)" ON public.app_settings
+  FOR SELECT TO authenticated
+  USING (key <> 'class_password');
+
+CREATE POLICY "Hausaufgaben-Ticker für alle editierbar" ON public.app_settings
+  FOR UPDATE TO authenticated
+  USING (key = 'homework_ticker' OR public.is_admin())
+  WITH CHECK (key = 'homework_ticker' OR public.is_admin());
+
+CREATE POLICY "Admin darf Settings anlegen" ON public.app_settings
+  FOR INSERT TO authenticated
+  WITH CHECK (public.is_admin());
+
+CREATE POLICY "Nachrichten lesen (24h & Whisper)" ON public.messages
+  FOR SELECT TO authenticated
+  USING (
+    (created_at >= NOW() - INTERVAL '24 hours' OR public.is_admin())
+    AND (
+      whisper_to_id IS NULL
+      OR whisper_to_id = auth.uid()
+      OR user_id = auth.uid()
+      OR public.is_admin()
+    )
+  );
+
+CREATE POLICY "Nachrichten senden (Freeze-Check)" ON public.messages
+  FOR INSERT TO authenticated
+  WITH CHECK (
+    auth.uid() = user_id
+    AND (public.is_admin() OR NOT public.is_chat_frozen())
+  );
+
+CREATE POLICY "Nachrichten löschen (Admin oder eigene)" ON public.messages
+  FOR DELETE TO authenticated
+  USING (public.is_admin() OR auth.uid() = user_id);
+
+CREATE POLICY "Reaktionen lesen" ON public.message_reactions
+  FOR SELECT TO authenticated USING (TRUE);
+
+CREATE POLICY "Reaktionen hinzufügen" ON public.message_reactions
+  FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Eigene Reaktionen entfernen" ON public.message_reactions
+  FOR DELETE TO authenticated USING (auth.uid() = user_id OR public.is_admin());
+
+CREATE POLICY "Sticker lesen" ON public.stickers
+  FOR SELECT TO authenticated USING (TRUE);
+
+CREATE POLICY "Nur Admin darf Sticker verwalten" ON public.stickers
+  FOR ALL TO authenticated
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
+CREATE POLICY "Icebreaker lesen" ON public.icebreakers
+  FOR SELECT TO authenticated USING (TRUE);
+
+CREATE POLICY "Jeder darf Icebreaker hinzufügen" ON public.icebreakers
+  FOR INSERT TO authenticated WITH CHECK (auth.uid() = created_by);
+
+CREATE POLICY "Admin darf Icebreaker löschen" ON public.icebreakers
+  FOR DELETE TO authenticated USING (public.is_admin());
+
+CREATE POLICY "Rankings lesen" ON public.rankings
+  FOR SELECT TO authenticated USING (TRUE);
+
+CREATE POLICY "Nur Admin darf Rankings erstellen/bearbeiten" ON public.rankings
+  FOR ALL TO authenticated
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
+CREATE POLICY "Ranking-Stimmen lesen" ON public.ranking_votes
+  FOR SELECT TO authenticated USING (TRUE);
+
+CREATE POLICY "Einmalig abstimmen" ON public.ranking_votes
+  FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Umfragen lesen" ON public.polls
+  FOR SELECT TO authenticated USING (TRUE);
+
+CREATE POLICY "Jeder darf Umfragen erstellen" ON public.polls
+  FOR INSERT TO authenticated WITH CHECK (auth.uid() = created_by);
+
+CREATE POLICY "Admin darf Umfragen löschen" ON public.polls
+  FOR DELETE TO authenticated USING (public.is_admin() OR auth.uid() = created_by);
+
+CREATE POLICY "Umfrage-Stimmen lesen" ON public.poll_votes
+  FOR SELECT TO authenticated USING (TRUE);
+
+CREATE POLICY "Umfrage abstimmen" ON public.poll_votes
+  FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Beichten lesen" ON public.confessions
+  FOR SELECT TO authenticated USING (TRUE);
+
+CREATE POLICY "Beichten schreiben" ON public.confessions
+  FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Admin darf Beichten löschen" ON public.confessions
+  FOR DELETE TO authenticated USING (public.is_admin());
+
+CREATE POLICY "Beichten-Reaktionen lesen" ON public.confession_reactions
+  FOR SELECT TO authenticated USING (TRUE);
+
+CREATE POLICY "Beichten-Reaktionen hinzufügen" ON public.confession_reactions
+  FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Beichten-Reaktionen entfernen" ON public.confession_reactions
+  FOR DELETE TO authenticated USING (auth.uid() = user_id OR public.is_admin());
+
+-- 4. STARTDATEN EINFÜGEN
+-- ------------------------------------------------------------
+
+INSERT INTO public.app_settings (key, value) VALUES
+  ('class_password', 'KLASSE2026'),
+  ('homework_ticker', 'Mathe: S. 42 Nr. 3 & 4 | Deutsch: Aufsatz bis Freitag | Englisch: Vokabeln Unit 3'),
+  ('chat_frozen', 'false'),
+  ('slow_mode_seconds', '0')
+ON CONFLICT (key) DO NOTHING;
+
+INSERT INTO public.icebreakers (question) VALUES
+  ('Wenn du ein Schulfach für immer abschaffen könntest, welches wäre es?'),
+  ('Was war dein peinlichster Moment im Unterricht?'),
+  ('Lieber nie wieder Hausaufgaben oder jeden Tag 2 Stunden später Schule?'),
+  ('Welcher Lehrer könnte heimlich ein Superheld sein?'),
+  ('Was ist dein absolutes Lieblingsessen in der Pause?'),
+  ('Wenn unsere Klasse auf einer einsamen Insel strandet: Wer überlebt als Erster nicht?')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.stickers (title, url, category) VALUES
+  ('Mind Blown', 'https://media.giphy.com/media/xT0xeJpnrWC4XWblEk/giphy.gif', 'gif'),
+  ('Cat Vibing', 'https://media.giphy.com/media/GeimqsH0TLDt4tScGw/giphy.gif', 'gif'),
+  ('This is Fine', 'https://media.giphy.com/media/QMHoU66sBXqqLqYvGO/giphy.gif', 'gif'),
+  ('Applaus', 'https://media.giphy.com/media/nbvFVPiEiJH6JOGIok/giphy.gif', 'gif'),
+  ('Feuer', 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/svg/1f525.svg', 'sticker'),
+  ('Totenlachen', 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/svg/1f480.svg', 'sticker'),
+  ('100 Punkte', 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/svg/1f4af.svg', 'sticker'),
+  ('Clown', 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/svg/1f921.svg', 'sticker')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.rankings (title, description, is_active) VALUES
+  ('Wer kommt am häufigsten zu spät?', 'Stimme anonym ab – jeder hat 1 Stimme!', TRUE),
+  ('Wer schreibt die lustigsten Nachrichten?', 'Wöchentliches Spaß-Voting der Klasse', TRUE)
+ON CONFLICT DO NOTHING;
+
+-- 5. SUPABASE REALTIME AKTIVIEREN
+-- ------------------------------------------------------------
+
+ALTER PUBLICATION supabase_realtime ADD TABLE
+  public.messages,
+  public.message_reactions,
+  public.app_settings,
+  public.stickers,
+  public.icebreakers,
+  public.rankings,
+  public.ranking_votes,
+  public.polls,
+  public.poll_votes,
+  public.confessions,
+  public.confession_reactions;

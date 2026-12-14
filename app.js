@@ -1,0 +1,1067 @@
+// ============================================================
+// SUPABASE KONFIGURATION
+// ============================================================
+const SUPABASE_URL = "https://uuktraymqcdqzxsnczsn.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_DlEv3hqZ2HsgGrFJq2kk7A_ynp3Ah8m";
+
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+// ============================================================
+// SCHULZEITEN FÜR DEN PAUSEN-COUNTDOWN (anpassbar)
+// ============================================================
+const SCHOOL_SCHEDULE = [
+  { label: "1. Pause", hour: 9, minute: 30 },
+  { label: "Unterrichtsbeginn", hour: 9, minute: 50 },
+  { label: "2. Pause", hour: 11, minute: 20 },
+  { label: "Unterrichtsbeginn", hour: 11, minute: 40 },
+  { label: "Schulschluss 🎉", hour: 13, minute: 10 },
+];
+
+const CHAT_EMOJIS = ["😂", "💀", "❤️", "🔥", "👍"];
+const CONFESSION_EMOJIS = ["❤️", "😢", "😂", "🤯", "🫂"];
+
+// ============================================================
+// GLOBALER ZUSTAND
+// ============================================================
+let currentUser = null;
+let currentProfile = null;
+let authMode = "login";
+let soundEnabled = localStorage.getItem("chat_sound") !== "off";
+let panicActive = false;
+
+let messages = [];
+let reactions = [];
+let stickers = [];
+let icebreakers = [];
+let classMembers = [];
+let rankings = [];
+let rankingVotes = [];
+let polls = [];
+let pollVotes = [];
+let confessions = [];
+let confessionReactions = [];
+
+let settings = {
+  homework_ticker: "",
+  chat_frozen: false,
+  slow_mode_seconds: 0,
+};
+
+let replyTarget = null;
+let lastSentAt = 0;
+let presenceChannel = null;
+let typingTimeout = null;
+let isCurrentlyTyping = false;
+
+// ============================================================
+// HILFSFUNKTIONEN
+// ============================================================
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function formatTime(iso) {
+  return new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+}
+
+function getInitials(name) {
+  return (name || "?")
+    .split(" ")
+    .map((w) => w[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+}
+
+function playNotificationSound() {
+  if (!soundEnabled || panicActive) return;
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.08);
+    gain.gain.setValueAtTime(0.06, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.18);
+  } catch (_) {}
+}
+
+// ============================================================
+// THEME, SOUND & PANIK-MODUS
+// ============================================================
+function applyTheme(theme) {
+  document.documentElement.classList.remove("theme-dark", "theme-matrix", "theme-neon");
+  document.documentElement.classList.add(theme);
+  localStorage.setItem("chat_theme", theme);
+  const sel = document.getElementById("theme-select");
+  if (sel) sel.value = theme;
+}
+
+function togglePanicMode(forceState = null) {
+  panicActive = forceState !== null ? forceState : !panicActive;
+  const overlay = document.getElementById("panic-overlay");
+  overlay.classList.toggle("hidden", !panicActive);
+  document.title = panicActive ? "Quadratische Gleichung – Wikipedia" : "Cipher – Klassen-Chat";
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    togglePanicMode();
+  }
+});
+
+// ============================================================
+// PAUSEN-COUNTDOWN
+// ============================================================
+function updateBreakCountdown() {
+  const el = document.getElementById("break-countdown");
+  if (!el) return;
+  const now = new Date();
+  const day = now.getDay();
+  if (day === 0 || day === 6) {
+    el.textContent = "🎉 Wochenende!";
+    return;
+  }
+
+  let nextEvent = null;
+  for (const item of SCHOOL_SCHEDULE) {
+    const target = new Date(now);
+    target.setHours(item.hour, item.minute, 0, 0);
+    if (target > now) {
+      nextEvent = { ...item, diffMs: target - now };
+      break;
+    }
+  }
+
+  if (!nextEvent) {
+    el.textContent = "🏠 Schule vorbei!";
+    return;
+  }
+
+  const totalSec = Math.floor(nextEvent.diffMs / 1000);
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const timeStr = hrs > 0
+    ? `${hrs}h ${String(mins).padStart(2, "0")}m`
+    : `${mins}m ${String(secs).padStart(2, "0")}s`;
+  el.textContent = `⏱️ ${nextEvent.label} in ${timeStr}`;
+}
+
+// ============================================================
+// AUTHENTIFIZIERUNG
+// ============================================================
+function setupAuthUI() {
+  const tabLogin = document.getElementById("tab-login");
+  const tabRegister = document.getElementById("tab-register");
+  const regFields = document.getElementById("register-fields");
+  const submitBtn = document.getElementById("auth-submit");
+  const errBox = document.getElementById("auth-error");
+  const okBox = document.getElementById("auth-success");
+
+  function switchMode(mode) {
+    authMode = mode;
+    errBox.classList.add("hidden");
+    okBox.classList.add("hidden");
+    if (mode === "login") {
+      tabLogin.classList.add("btn-accent");
+      tabLogin.classList.remove("text-muted");
+      tabRegister.classList.remove("btn-accent");
+      tabRegister.classList.add("text-muted");
+      regFields.classList.add("hidden");
+      submitBtn.textContent = "Einloggen";
+    } else {
+      tabRegister.classList.add("btn-accent");
+      tabRegister.classList.remove("text-muted");
+      tabLogin.classList.remove("btn-accent");
+      tabLogin.classList.add("text-muted");
+      regFields.classList.remove("hidden");
+      submitBtn.textContent = "Account erstellen";
+    }
+  }
+
+  tabLogin.addEventListener("click", () => switchMode("login"));
+  tabRegister.addEventListener("click", () => switchMode("register"));
+
+  document.getElementById("auth-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    errBox.classList.add("hidden");
+    okBox.classList.add("hidden");
+
+    const email = document.getElementById("auth-email").value.trim();
+    const password = document.getElementById("auth-password").value;
+
+    submitBtn.disabled = true;
+    try {
+      if (authMode === "login") {
+        const { error } = await sb.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+      } else {
+        const realName = document.getElementById("auth-real-name").value.trim();
+        const classPw = document.getElementById("auth-class-pw").value.trim();
+        if (!realName) throw new Error("Bitte gib deinen echten Namen ein.");
+        if (!classPw) throw new Error("Bitte gib das geheime Klassen-Passwort ein.");
+
+        const { data: pwOk, error: pwErr } = await sb.rpc("check_class_password", {
+          input_pw: classPw,
+        });
+        if (pwErr) throw pwErr;
+        if (!pwOk) throw new Error("Falsches Klassen-Passwort! Frag deine Klasse nach dem Code.");
+
+        const { data, error } = await sb.auth.signUp({
+          email,
+          password,
+          options: { data: { real_name: realName } },
+        });
+        if (error) throw error;
+        if (!data.session) {
+          okBox.textContent = "Account erstellt! Bitte bestätige kurz deine E-Mail-Adresse und logge dich danach ein.";
+          okBox.classList.remove("hidden");
+        }
+      }
+    } catch (err) {
+      errBox.textContent = err.message || "Fehler bei der Anmeldung.";
+      errBox.classList.remove("hidden");
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+}
+
+// ============================================================
+// DATEN LADEN
+// ============================================================
+async function loadProfile() {
+  const { data, error } = await sb
+    .from("profiles")
+    .select("*")
+    .eq("id", currentUser.id)
+    .single();
+  if (error) throw error;
+  currentProfile = data;
+  renderIdentityButton();
+
+  const adminTabBtn = document.getElementById("tab-btn-admin");
+  adminTabBtn.classList.toggle("hidden", !currentProfile.is_admin);
+}
+
+function getCurrentDisplayName() {
+  if (!currentProfile) return "Anonym";
+  return currentProfile.is_anonymous ? currentProfile.anon_name : currentProfile.real_name;
+}
+
+function renderIdentityButton() {
+  if (!currentProfile) return;
+  const dot = document.getElementById("anon-status-dot");
+  const label = document.getElementById("current-identity-label");
+  dot.style.backgroundColor = currentProfile.avatar_color;
+  label.textContent = currentProfile.is_anonymous
+    ? `🎭 ${currentProfile.anon_name}`
+    : `👤 ${currentProfile.real_name}`;
+}
+
+async function loadSettings() {
+  const { data } = await sb.from("app_settings").select("*");
+  if (!data) return;
+  for (const row of data) {
+    if (row.key === "homework_ticker") settings.homework_ticker = row.value;
+    if (row.key === "chat_frozen") settings.chat_frozen = row.value === "true";
+    if (row.key === "slow_mode_seconds") settings.slow_mode_seconds = parseInt(row.value, 10) || 0;
+  }
+  renderSettingsUI();
+}
+
+function renderSettingsUI() {
+  document.getElementById("homework-text").textContent = settings.homework_ticker || "Keine Hausaufgaben eingetragen.";
+
+  const banner = document.getElementById("chat-status-banner");
+  const parts = [];
+  if (settings.chat_frozen) parts.push("❄️ Der Chat ist aktuell vom Admin stummgeschaltet (Freeze-Modus).");
+  if (settings.slow_mode_seconds > 0) parts.push(`🐢 Slow-Mode aktiv: 1 Nachricht alle ${settings.slow_mode_seconds} Sekunden.`);
+
+  if (parts.length > 0) {
+    banner.textContent = parts.join(" | ");
+    banner.classList.remove("hidden");
+  } else {
+    banner.classList.add("hidden");
+  }
+
+  const input = document.getElementById("chat-input");
+  const sendBtn = document.getElementById("btn-send");
+  const blocked = settings.chat_frozen && !currentProfile?.is_admin;
+  input.disabled = blocked;
+  sendBtn.disabled = blocked;
+  input.placeholder = blocked ? "Chat ist aktuell eingefroren..." : "Schreibe eine Nachricht...";
+
+  const slowSelect = document.getElementById("admin-slowmode-select");
+  if (slowSelect) slowSelect.value = String(settings.slow_mode_seconds);
+}
+
+async function loadClassMembers() {
+  const { data } = await sb.rpc("get_class_members");
+  classMembers = data || [];
+  const select = document.getElementById("whisper-select");
+  const currentVal = select.value;
+  select.innerHTML = `<option value="">An alle (öffentlich)</option>`;
+  classMembers
+    .filter((m) => m.id !== currentUser.id)
+    .forEach((m) => {
+      const opt = document.createElement("option");
+      opt.value = m.id;
+      opt.textContent = m.visible_name;
+      select.appendChild(opt);
+    });
+  select.value = currentVal;
+}
+
+async function loadMessages() {
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const [msgRes, reactRes] = await Promise.all([
+    sb.from("messages").select("*").gte("created_at", since).order("created_at", { ascending: true }).limit(200),
+    sb.from("message_reactions").select("*"),
+  ]);
+  messages = msgRes.data || [];
+  reactions = reactRes.data || [];
+  renderMessages(true);
+}
+
+async function loadStickers() {
+  const { data } = await sb.from("stickers").select("*").order("created_at", { ascending: false });
+  stickers = data || [];
+  renderStickers();
+}
+
+async function loadIcebreakers() {
+  const { data } = await sb.from("icebreakers").select("*");
+  icebreakers = data || [];
+}
+
+async function loadRankings() {
+  const [rRes, vRes] = await Promise.all([
+    sb.from("rankings").select("*").eq("is_active", true).order("created_at", { ascending: false }),
+    sb.from("ranking_votes").select("*"),
+  ]);
+  rankings = rRes.data || [];
+  rankingVotes = vRes.data || [];
+  renderRankings();
+}
+
+async function loadPolls() {
+  const [pRes, vRes] = await Promise.all([
+    sb.from("polls").select("*").order("created_at", { ascending: false }),
+    sb.from("poll_votes").select("*"),
+  ]);
+  polls = pRes.data || [];
+  pollVotes = vRes.data || [];
+  renderPolls();
+}
+
+async function loadConfessions() {
+  const [cRes, rRes] = await Promise.all([
+    sb.from("confessions").select("*").order("created_at", { ascending: false }),
+    sb.from("confession_reactions").select("*"),
+  ]);
+  confessions = cRes.data || [];
+  confessionReactions = rRes.data || [];
+  renderConfessions();
+}
+
+// ============================================================
+// RENDERING: CHAT
+// ============================================================
+function renderMessages(scrollToBottom = false) {
+  const container = document.getElementById("messages-container");
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+  const visibleMsgs = messages.filter((m) => new Date(m.created_at).getTime() >= cutoff);
+
+  const wasNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 120;
+
+  let html = `<div class="text-center text-xs text-muted py-2">⏳ Selbstzerstörender Chat: Nachrichten verschwinden nach 24 Stunden.</div>`;
+
+  for (const m of visibleMsgs) {
+    const isOwn = m.user_id === currentUser.id;
+    const isWhisper = Boolean(m.whisper_to_id);
+    const msgReactions = reactions.filter((r) => r.message_id === m.id);
+
+    const cardClasses = [
+      "msg-card rounded-xl p-3 max-w-2xl",
+      isOwn ? "ml-auto" : "mr-auto",
+      isWhisper ? "msg-whisper" : "",
+      m.is_icebreaker ? "msg-icebreaker" : "",
+    ].join(" ");
+
+    const replyHtml = m.reply_preview_text
+      ? `<div class="text-xs text-muted surface-elevated rounded px-2 py-1 mb-1.5 border-l-2 border-indigo-400 truncate">
+           ↩️ <strong>${escapeHtml(m.reply_preview_name || "")}:</strong> ${escapeHtml(m.reply_preview_text)}
+         </div>`
+      : "";
+
+    const whisperBadge = isWhisper
+      ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/30 text-purple-200 font-semibold">🤫 Flüstern ${
+          isOwn ? `an ${escapeHtml(m.whisper_to_name || "")}` : "an dich"
+        }</span>`
+      : "";
+
+    const mediaHtml = m.media_url
+      ? `<img src="${escapeHtml(m.media_url)}" alt="Sticker/GIF" class="mt-2 max-h-48 rounded-lg object-contain bg-black/20" loading="lazy" />`
+      : "";
+
+    const reactionButtons = CHAT_EMOJIS.map((emoji) => {
+      const list = msgReactions.filter((r) => r.emoji === emoji);
+      const mine = list.some((r) => r.user_id === currentUser.id);
+      return `<button onclick="toggleMessageReaction('${m.id}', '${emoji}')" class="reaction-pill ${
+        mine ? "reacted" : ""
+      } text-xs px-1.5 py-0.5 rounded-full">
+        ${emoji}${list.length > 0 ? ` <span class="font-semibold">${list.length}</span>` : ""}
+      </button>`;
+    }).join("");
+
+    const deleteBtn = currentProfile?.is_admin || isOwn
+      ? `<button onclick="deleteMessage('${m.id}')" class="text-xs text-muted hover:text-red-400" title="Löschen">🗑️</button>`
+      : "";
+
+    html += `
+      <div class="${cardClasses}">
+        <div class="flex items-center justify-between gap-2 mb-1">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0" style="background:${escapeHtml(m.sender_color)}">
+              ${escapeHtml(getInitials(m.sender_name))}
+            </span>
+            <span class="font-bold text-xs sm:text-sm truncate">${escapeHtml(m.sender_name)}</span>
+            ${whisperBadge}
+            <span class="text-[10px] text-muted shrink-0">${formatTime(m.created_at)}</span>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button onclick="startReply('${m.id}')" class="text-xs text-muted hover:text-white" title="Antworten">↩️</button>
+            ${deleteBtn}
+          </div>
+        </div>
+        ${replyHtml}
+        ${m.content ? `<div class="text-sm whitespace-pre-wrap break-words">${escapeHtml(m.content)}</div>` : ""}
+        ${mediaHtml}
+        <div class="flex items-center flex-wrap gap-1 mt-2">${reactionButtons}</div>
+      </div>
+    `;
+  }
+
+  container.innerHTML = html;
+  if (scrollToBottom || wasNearBottom) {
+    container.scrollTop = container.scrollHeight;
+  }
+}
+
+function renderStickers() {
+  const grid = document.getElementById("sticker-grid");
+  const adminList = document.getElementById("admin-sticker-list");
+
+  grid.innerHTML = stickers
+    .map(
+      (s) => `
+      <button type="button" onclick="sendSticker('${escapeHtml(s.url)}', '${escapeHtml(s.title)}')" class="surface-elevated border border-theme rounded-lg p-1.5 hover:scale-105 transition flex flex-col items-center">
+        <img src="${escapeHtml(s.url)}" alt="${escapeHtml(s.title)}" class="h-14 w-full object-contain" loading="lazy" />
+        <span class="text-[10px] text-muted truncate w-full text-center mt-1">${escapeHtml(s.title)}</span>
+      </button>`
+    )
+    .join("");
+
+  if (adminList) {
+    adminList.innerHTML = stickers
+      .map(
+        (s) => `
+        <div class="surface-elevated border border-theme rounded-lg p-2 flex flex-col items-center gap-1">
+          <img src="${escapeHtml(s.url)}" class="h-12 object-contain" />
+          <span class="text-[10px] truncate w-full text-center">${escapeHtml(s.title)}</span>
+          <button onclick="adminDeleteSticker('${s.id}')" class="text-[10px] text-red-400 hover:underline">Löschen</button>
+        </div>`
+      )
+      .join("");
+  }
+}
+
+// ============================================================
+// CHAT AKTIONEN
+// ============================================================
+window.startReply = function (msgId) {
+  const m = messages.find((x) => x.id === msgId);
+  if (!m) return;
+  replyTarget = {
+    id: m.id,
+    sender_name: m.sender_name,
+    text: m.content || "[GIF / Sticker]",
+  };
+  document.getElementById("compose-meta").classList.remove("hidden");
+  document.getElementById("compose-meta-text").textContent = `↩️ Antwort an ${m.sender_name}: "${replyTarget.text.slice(0, 60)}"`;
+  document.getElementById("chat-input").focus();
+};
+
+function clearReply() {
+  replyTarget = null;
+  document.getElementById("compose-meta").classList.add("hidden");
+}
+
+async function sendChatMessage({ content = "", mediaUrl = null, isIcebreaker = false }) {
+  if (settings.chat_frozen && !currentProfile.is_admin) {
+    alert("Der Chat ist aktuell stummgeschaltet.");
+    return;
+  }
+
+  if (settings.slow_mode_seconds > 0 && !currentProfile.is_admin) {
+    const waitMs = settings.slow_mode_seconds * 1000 - (Date.now() - lastSentAt);
+    if (waitMs > 0) {
+      alert(`Slow-Mode aktiv! Bitte warte noch ${Math.ceil(waitMs / 1000)} Sekunden.`);
+      return;
+    }
+  }
+
+  const whisperSel = document.getElementById("whisper-select");
+  const whisperToId = whisperSel.value || null;
+  const whisperToName = whisperToId ? whisperSel.options[whisperSel.selectedIndex].textContent : null;
+
+  const payload = {
+    user_id: currentUser.id,
+    sender_name: getCurrentDisplayName(),
+    sender_color: currentProfile.avatar_color,
+    is_anonymous: currentProfile.is_anonymous,
+    content,
+    media_url: mediaUrl,
+    is_icebreaker: isIcebreaker,
+    reply_to_id: replyTarget ? replyTarget.id : null,
+    reply_preview_name: replyTarget ? replyTarget.sender_name : null,
+    reply_preview_text: replyTarget ? replyTarget.text.slice(0, 120) : null,
+    whisper_to_id: whisperToId,
+    whisper_to_name: whisperToName,
+  };
+
+  const { error } = await sb.from("messages").insert(payload);
+  if (error) {
+    alert("Nachricht konnte nicht gesendet werden: " + error.message);
+    return;
+  }
+
+  lastSentAt = Date.now();
+  clearReply();
+  updateTypingPresence(false);
+}
+
+window.sendSticker = async function (url) {
+  document.getElementById("sticker-picker").classList.add("hidden");
+  await sendChatMessage({ content: "", mediaUrl: url });
+};
+
+window.toggleMessageReaction = async function (messageId, emoji) {
+  const existing = reactions.find(
+    (r) => r.message_id === messageId && r.user_id === currentUser.id && r.emoji === emoji
+  );
+  if (existing) {
+    await sb.from("message_reactions").delete().eq("id", existing.id);
+  } else {
+    await sb.from("message_reactions").insert({ message_id: messageId, user_id: currentUser.id, emoji });
+  }
+};
+
+window.deleteMessage = async function (messageId) {
+  if (!confirm("Nachricht wirklich löschen?")) return;
+  await sb.from("messages").delete().eq("id", messageId);
+};
+
+// ============================================================
+// RANKINGS, UMFRAGEN & BEICHTSTUHL
+// ============================================================
+function renderRankings() {
+  const list = document.getElementById("rankings-list");
+  if (rankings.length === 0) {
+    list.innerHTML = `<div class="text-sm text-muted">Aktuell laufen keine Klassen-Rankings.</div>`;
+    return;
+  }
+
+  list.innerHTML = rankings
+    .map((r) => {
+      const votes = rankingVotes.filter((v) => v.ranking_id === r.id);
+      const myVote = votes.find((v) => v.user_id === currentUser.id);
+      const counts = {};
+      votes.forEach((v) => {
+        counts[v.nominee_name] = (counts[v.nominee_name] || 0) + 1;
+      });
+      const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+      const total = votes.length;
+
+      const barsHtml = sorted.length
+        ? sorted
+            .map(([name, count]) => {
+              const pct = Math.round((count / total) * 100);
+              return `
+              <div class="space-y-1">
+                <div class="flex justify-between text-xs">
+                  <span class="font-semibold">${escapeHtml(name)}</span>
+                  <span class="text-muted">${count} (${pct}%)</span>
+                </div>
+                <div class="w-full h-2.5 rounded-full surface-elevated overflow-hidden">
+                  <div class="h-full btn-accent rounded-full" style="width:${pct}%"></div>
+                </div>
+              </div>`;
+            })
+            .join("")
+        : `<p class="text-xs text-muted">Noch keine Stimmen abgegeben.</p>`;
+
+      const voteForm = myVote
+        ? `<div class="text-xs text-emerald-400 font-semibold pt-2">✅ Du hast abgestimmt für: ${escapeHtml(myVote.nominee_name)}</div>`
+        : `<div class="flex gap-2 pt-2">
+             <input id="rank-input-${r.id}" type="text" placeholder="Name eines Mitschülers eingeben..." class="input-field flex-1 rounded-lg px-3 py-1.5 text-xs" />
+             <button onclick="voteRanking('${r.id}')" class="px-3 py-1.5 rounded-lg text-xs font-semibold btn-accent">Abstimmen</button>
+           </div>`;
+
+      return `
+        <div class="surface-card border border-theme rounded-xl p-4 space-y-3">
+          <div>
+            <h3 class="font-bold text-base">${escapeHtml(r.title)}</h3>
+            ${r.description ? `<p class="text-xs text-muted">${escapeHtml(r.description)}</p>` : ""}
+          </div>
+          <div class="space-y-2">${barsHtml}</div>
+          ${voteForm}
+        </div>`;
+    })
+    .join("");
+}
+
+window.voteRanking = async function (rankingId) {
+  const input = document.getElementById(`rank-input-${rankingId}`);
+  const nominee = input.value.trim();
+  if (!nominee) return alert("Bitte gib einen Namen ein.");
+  const { error } = await sb.from("ranking_votes").insert({
+    ranking_id: rankingId,
+    user_id: currentUser.id,
+    nominee_name: nominee,
+  });
+  if (error) alert("Du hast hier schon abgestimmt oder es gab einen Fehler.");
+};
+
+function renderPolls() {
+  const list = document.getElementById("polls-list");
+  if (polls.length === 0) {
+    list.innerHTML = `<div class="text-sm text-muted">Noch keine Umfragen vorhanden. Starte die erste!</div>`;
+    return;
+  }
+
+  list.innerHTML = polls
+    .map((p) => {
+      const votes = pollVotes.filter((v) => v.poll_id === p.id);
+      const myVote = votes.find((v) => v.user_id === currentUser.id);
+      const total = votes.length;
+
+      const optionsHtml = (p.options || [])
+        .map((opt, idx) => {
+          const count = votes.filter((v) => v.option_index === idx).length;
+          const pct = total ? Math.round((count / total) * 100) : 0;
+          const isMine = myVote && myVote.option_index === idx;
+
+          return `
+            <button ${myVote ? "disabled" : ""} onclick="votePoll('${p.id}', ${idx})" class="w-full text-left p-2.5 rounded-lg surface-elevated border ${
+              isMine ? "border-indigo-400" : "border-theme"
+            } hover:opacity-90 transition">
+              <div class="flex justify-between text-xs font-semibold mb-1">
+                <span>${isMine ? "✅ " : ""}${escapeHtml(opt)}</span>
+                <span class="text-muted">${count} (${pct}%)</span>
+              </div>
+              <div class="w-full h-2 rounded-full bg-black/25 overflow-hidden">
+                <div class="h-full btn-accent" style="width:${pct}%"></div>
+              </div>
+            </button>`;
+        })
+        .join("");
+
+      return `
+        <div class="surface-card border border-theme rounded-xl p-4 space-y-3">
+          <div>
+            <h3 class="font-bold text-base">${escapeHtml(p.question)}</h3>
+            <p class="text-[11px] text-muted">von ${escapeHtml(p.creator_display_name)} • ${total} Stimme(n)</p>
+          </div>
+          <div class="space-y-2">${optionsHtml}</div>
+        </div>`;
+    })
+    .join("");
+}
+
+window.votePoll = async function (pollId, optionIndex) {
+  const { error } = await sb.from("poll_votes").insert({
+    poll_id: pollId,
+    user_id: currentUser.id,
+    option_index: optionIndex,
+  });
+  if (error) alert("Fehler beim Abstimmen.");
+};
+
+function renderConfessions() {
+  const list = document.getElementById("confessions-list");
+  if (confessions.length === 0) {
+    list.innerHTML = `<div class="text-sm text-muted">Der Beichtstuhl ist noch leer.</div>`;
+    return;
+  }
+
+  list.innerHTML = confessions
+    .map((c) => {
+      const cReacts = confessionReactions.filter((r) => r.confession_id === c.id);
+      const reactHtml = CONFESSION_EMOJIS.map((emoji) => {
+        const subset = cReacts.filter((r) => r.emoji === emoji);
+        const mine = subset.some((r) => r.user_id === currentUser.id);
+        return `<button onclick="toggleConfessionReaction('${c.id}', '${emoji}')" class="reaction-pill ${
+          mine ? "reacted" : ""
+        } text-xs px-2 py-0.5 rounded-full">
+          ${emoji}${subset.length ? ` <span>${subset.length}</span>` : ""}
+        </button>`;
+      }).join("");
+
+      const delBtn = currentProfile?.is_admin
+        ? `<button onclick="adminDeleteConfession('${c.id}')" class="text-xs text-red-400">🗑️ Löschen</button>`
+        : "";
+
+      return `
+        <div class="surface-card border border-theme rounded-xl p-4 space-y-2.5">
+          <div class="flex justify-between items-center text-xs text-muted">
+            <span>🎭 Anonyme Beichte • ${new Date(c.created_at).toLocaleString("de-DE")}</span>
+            ${delBtn}
+          </div>
+          <p class="text-sm whitespace-pre-wrap break-words leading-relaxed">${escapeHtml(c.content)}</p>
+          <div class="flex flex-wrap gap-1.5 pt-1">${reactHtml}</div>
+        </div>`;
+    })
+    .join("");
+}
+
+window.toggleConfessionReaction = async function (confessionId, emoji) {
+  const existing = confessionReactions.find(
+    (r) => r.confession_id === confessionId && r.user_id === currentUser.id && r.emoji === emoji
+  );
+  if (existing) {
+    await sb.from("confession_reactions").delete().eq("id", existing.id);
+  } else {
+    await sb.from("confession_reactions").insert({ confession_id: confessionId, user_id: currentUser.id, emoji });
+  }
+};
+
+window.adminDeleteConfession = async function (id) {
+  if (!confirm("Beichte wirklich löschen?")) return;
+  await sb.from("confessions").delete().eq("id", id);
+};
+
+// ============================================================
+// ADMIN-PANEL FUNKTIONEN
+// ============================================================
+async function loadAdminAudit() {
+  if (!currentProfile?.is_admin) return;
+  const tbody = document.getElementById("admin-audit-body");
+  const { data, error } = await sb.rpc("admin_get_message_audit");
+  if (error) {
+    tbody.innerHTML = `<tr><td colspan="5" class="py-3 text-red-400">${escapeHtml(error.message)}</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = (data || [])
+    .map(
+      (row) => `
+      <tr>
+        <td class="py-2 pr-3 whitespace-nowrap text-muted">${new Date(row.created_at).toLocaleString("de-DE")}</td>
+        <td class="py-2 pr-3">${escapeHtml(row.sender_name)} ${row.is_anonymous ? "🎭" : ""}</td>
+        <td class="py-2 pr-3 font-semibold text-amber-300">${escapeHtml(row.real_name)}<br><span class="text-[10px] text-muted">${escapeHtml(row.email)}</span></td>
+        <td class="py-2 pr-3 max-w-xs truncate">${escapeHtml(row.content || "[GIF/Sticker]")}${row.whisper_to_name ? ` (🤫 an ${escapeHtml(row.whisper_to_name)})` : ""}</td>
+        <td class="py-2"><button onclick="deleteMessage('${row.message_id}')" class="text-red-400 hover:underline">Löschen</button></td>
+      </tr>`
+    )
+    .join("");
+}
+
+window.adminDeleteSticker = async function (id) {
+  await sb.from("stickers").delete().eq("id", id);
+};
+
+// ============================================================
+// SUPABASE REALTIME & PRESENCE
+// ============================================================
+function updateTypingPresence(typing) {
+  if (!presenceChannel || isCurrentlyTyping === typing) return;
+  isCurrentlyTyping = typing;
+  presenceChannel.track({
+    user_id: currentUser.id,
+    name: getCurrentDisplayName(),
+    is_typing: typing,
+  });
+}
+
+function setupRealtime() {
+  presenceChannel = sb.channel("class-presence", {
+    config: { presence: { key: currentUser.id } },
+  });
+
+  presenceChannel
+    .on("presence", { event: "sync" }, () => {
+      const state = presenceChannel.presenceState();
+      const users = Object.values(state).flat();
+      document.getElementById("online-badge").textContent = `● ${users.length} online`;
+
+      const typers = users
+        .filter((u) => u.is_typing && u.user_id !== currentUser.id)
+        .map((u) => u.name);
+
+      const typingEl = document.getElementById("typing-indicator");
+      if (typers.length === 1) {
+        typingEl.textContent = `${typers[0]} schreibt gerade...`;
+      } else if (typers.length > 1) {
+        typingEl.textContent = `${typers.slice(0, 2).join(", ")} schreiben gerade...`;
+      } else {
+        typingEl.textContent = "";
+      }
+    })
+    .subscribe(async (status) => {
+      if (status === "SUBSCRIBED") {
+        await presenceChannel.track({
+          user_id: currentUser.id,
+          name: getCurrentDisplayName(),
+          is_typing: false,
+        });
+      }
+    });
+
+  sb.channel("class-db-changes")
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, (payload) => {
+      const msg = payload.new;
+      if (msg.whisper_to_id && msg.whisper_to_id !== currentUser.id && msg.user_id !== currentUser.id && !currentProfile.is_admin) {
+        return;
+      }
+      if (!messages.some((m) => m.id === msg.id)) {
+        messages.push(msg);
+        renderMessages(false);
+        if (msg.user_id !== currentUser.id) playNotificationSound();
+      }
+    })
+    .on("postgres_changes", { event: "DELETE", schema: "public", table: "messages" }, (payload) => {
+      messages = messages.filter((m) => m.id !== payload.old.id);
+      renderMessages(false);
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "message_reactions" }, () => loadMessages())
+    .on("postgres_changes", { event: "*", schema: "public", table: "app_settings" }, () => loadSettings())
+    .on("postgres_changes", { event: "*", schema: "public", table: "stickers" }, () => loadStickers())
+    .on("postgres_changes", { event: "*", schema: "public", table: "icebreakers" }, () => loadIcebreakers())
+    .on("postgres_changes", { event: "*", schema: "public", table: "rankings" }, () => loadRankings())
+    .on("postgres_changes", { event: "*", schema: "public", table: "ranking_votes" }, () => loadRankings())
+    .on("postgres_changes", { event: "*", schema: "public", table: "polls" }, () => loadPolls())
+    .on("postgres_changes", { event: "*", schema: "public", table: "poll_votes" }, () => loadPolls())
+    .on("postgres_changes", { event: "*", schema: "public", table: "confessions" }, () => loadConfessions())
+    .on("postgres_changes", { event: "*", schema: "public", table: "confession_reactions" }, () => loadConfessions())
+    .subscribe();
+}
+
+// ============================================================
+// EVENT-LISTENER
+// ============================================================
+let appListenersBound = false;
+function bindAppListeners() {
+  if (appListenersBound) return;
+  appListenersBound = true;
+
+  document.querySelectorAll(".nav-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".nav-tab").forEach((b) => {
+        b.classList.remove("active");
+        b.classList.add("text-muted", "border-transparent");
+      });
+      btn.classList.add("active");
+      btn.classList.remove("text-muted", "border-transparent");
+
+      const target = btn.dataset.tab;
+      document.querySelectorAll(".tab-view").forEach((v) => v.classList.add("hidden"));
+      document.getElementById(`view-${target}`).classList.remove("hidden");
+      if (target === "admin") loadAdminAudit();
+    });
+  });
+
+  document.getElementById("btn-toggle-anon").addEventListener("click", async () => {
+    const nextAnon = !currentProfile.is_anonymous;
+    const { error } = await sb.from("profiles").update({ is_anonymous: nextAnon }).eq("id", currentUser.id);
+    if (!error) {
+      currentProfile.is_anonymous = nextAnon;
+      renderIdentityButton();
+      loadClassMembers();
+      if (presenceChannel) {
+        presenceChannel.track({ user_id: currentUser.id, name: getCurrentDisplayName(), is_typing: false });
+      }
+    }
+  });
+
+  document.getElementById("theme-select").addEventListener("change", (e) => applyTheme(e.target.value));
+  const soundBtn = document.getElementById("btn-toggle-sound");
+  soundBtn.textContent = soundEnabled ? "🔊" : "🔇";
+  soundBtn.addEventListener("click", () => {
+    soundEnabled = !soundEnabled;
+    localStorage.setItem("chat_sound", soundEnabled ? "on" : "off");
+    soundBtn.textContent = soundEnabled ? "🔊" : "🔇";
+  });
+
+  document.getElementById("btn-panic").addEventListener("click", () => togglePanicMode(true));
+  document.getElementById("panic-exit-logo").addEventListener("click", () => togglePanicMode(false));
+  document.getElementById("btn-logout").addEventListener("click", () => sb.auth.signOut());
+
+  document.getElementById("btn-edit-homework").addEventListener("click", async () => {
+    const next = prompt("Hausaufgaben-Ticker aktualisieren:", settings.homework_ticker);
+    if (next === null) return;
+    await sb.from("app_settings").update({ value: next.trim(), updated_at: new Date().toISOString() }).eq("key", "homework_ticker");
+  });
+
+  const chatInput = document.getElementById("chat-input");
+  chatInput.addEventListener("input", () => {
+    updateTypingPresence(true);
+    clearTimeout(typingTimeout);
+    typingTimeout = setTimeout(() => updateTypingPresence(false), 2000);
+  });
+
+  document.getElementById("chat-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const text = chatInput.value.trim();
+    if (!text) return;
+    chatInput.value = "";
+    await sendChatMessage({ content: text });
+  });
+
+  document.getElementById("btn-clear-meta").addEventListener("click", clearReply);
+
+  const picker = document.getElementById("sticker-picker");
+  document.getElementById("btn-open-stickers").addEventListener("click", () => picker.classList.toggle("hidden"));
+  document.getElementById("btn-close-stickers").addEventListener("click", () => picker.classList.add("hidden"));
+
+  document.getElementById("btn-icebreaker").addEventListener("click", async () => {
+    if (icebreakers.length === 0) return alert("Noch keine Zufallsfragen in der Datenbank.");
+    const q = icebreakers[Math.floor(Math.random() * icebreakers.length)];
+    await sendChatMessage({ content: `🎲 Zufallsfrage: ${q.question}`, isIcebreaker: true });
+  });
+
+  document.getElementById("btn-add-icebreaker").addEventListener("click", async () => {
+    const q = prompt("Gib eine neue Zufallsfrage für die Klasse ein:");
+    if (!q || !q.trim()) return;
+    const { error } = await sb.from("icebreakers").insert({ question: q.trim(), created_by: currentUser.id });
+    if (error) alert(error.message);
+    else alert("Frage wurde zur Datenbank hinzugefügt!");
+  });
+
+  document.getElementById("btn-create-poll").addEventListener("click", async () => {
+    const q = document.getElementById("poll-question").value.trim();
+    const rawOpts = document.getElementById("poll-options").value.split(",").map((s) => s.trim()).filter(Boolean);
+    if (!q || rawOpts.length < 2) return alert("Bitte gib eine Frage und mindestens 2 Optionen (mit Komma getrennt) ein.");
+
+    const { error } = await sb.from("polls").insert({
+      question: q,
+      options: rawOpts,
+      created_by: currentUser.id,
+      creator_display_name: getCurrentDisplayName(),
+    });
+    if (error) alert(error.message);
+    else {
+      document.getElementById("poll-question").value = "";
+      document.getElementById("poll-options").value = "";
+    }
+  });
+
+  document.getElementById("btn-post-confession").addEventListener("click", async () => {
+    const box = document.getElementById("confession-input");
+    const content = box.value.trim();
+    if (!content) return;
+    const { error } = await sb.from("confessions").insert({ user_id: currentUser.id, content });
+    if (error) alert(error.message);
+    else box.value = "";
+  });
+
+  document.getElementById("admin-toggle-freeze").addEventListener("click", async () => {
+    const next = (!settings.chat_frozen).toString();
+    await sb.from("app_settings").update({ value: next }).eq("key", "chat_frozen");
+  });
+
+  document.getElementById("admin-slowmode-select").addEventListener("change", async (e) => {
+    await sb.from("app_settings").update({ value: e.target.value }).eq("key", "slow_mode_seconds");
+  });
+
+  document.getElementById("admin-clear-chat").addEventListener("click", async () => {
+    if (!confirm("Wirklich ALLE Nachrichten im Chat unwiderruflich löschen?")) return;
+    const { error } = await sb.rpc("admin_clear_chat");
+    if (error) alert(error.message);
+    else {
+      messages = [];
+      renderMessages(true);
+    }
+  });
+
+  document.getElementById("admin-add-sticker").addEventListener("click", async () => {
+    const title = document.getElementById("admin-sticker-title").value.trim();
+    const url = document.getElementById("admin-sticker-url").value.trim();
+    const category = document.getElementById("admin-sticker-cat").value;
+    if (!title || !url) return alert("Bitte Name und URL angeben.");
+    const { error } = await sb.from("stickers").insert({ title, url, category, created_by: currentUser.id });
+    if (error) alert(error.message);
+    else {
+      document.getElementById("admin-sticker-title").value = "";
+      document.getElementById("admin-sticker-url").value = "";
+    }
+  });
+
+  document.getElementById("admin-create-ranking").addEventListener("click", async () => {
+    const title = document.getElementById("admin-ranking-title").value.trim();
+    const description = document.getElementById("admin-ranking-desc").value.trim();
+    if (!title) return alert("Bitte einen Titel eingeben.");
+    const { error } = await sb.from("rankings").insert({ title, description, is_active: true, created_by: currentUser.id });
+    if (error) alert(error.message);
+    else {
+      document.getElementById("admin-ranking-title").value = "";
+      document.getElementById("admin-ranking-desc").value = "";
+      alert("Neues Ranking veröffentlicht!");
+    }
+  });
+
+  document.getElementById("admin-refresh-audit").addEventListener("click", loadAdminAudit);
+}
+
+// ============================================================
+// INITIALISIERUNG
+// ============================================================
+async function initAuthenticatedApp(session) {
+  currentUser = session.user;
+  document.getElementById("auth-screen").classList.add("hidden");
+  document.getElementById("app-shell").classList.remove("hidden");
+
+  await loadProfile();
+  bindAppListeners();
+  await Promise.all([
+    loadSettings(),
+    loadClassMembers(),
+    loadMessages(),
+    loadStickers(),
+    loadIcebreakers(),
+    loadRankings(),
+    loadPolls(),
+    loadConfessions(),
+  ]);
+  setupRealtime();
+
+  setInterval(() => renderMessages(false), 60000);
+}
+
+applyTheme(localStorage.getItem("chat_theme") || "theme-dark");
+setupAuthUI();
+updateBreakCountdown();
+setInterval(updateBreakCountdown, 1000);
+
+sb.auth.onAuthStateChange((_event, session) => {
+  if (session) {
+    initAuthenticatedApp(session);
+  } else {
+    currentUser = null;
+    currentProfile = null;
+    document.getElementById("app-shell").classList.add("hidden");
+    document.getElementById("auth-screen").classList.remove("hidden");
+  }
+});
