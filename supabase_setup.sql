@@ -294,20 +294,23 @@ DECLARE
   ];
   rand_name TEXT;
   rand_color TEXT;
+  chosen_name TEXT;
 BEGIN
   rand_name := adjectives[1 + floor(random() * array_length(adjectives, 1))::INT]
                || ' ' ||
                nouns[1 + floor(random() * array_length(nouns, 1))::INT];
   rand_color := colors[1 + floor(random() * array_length(colors, 1))::INT];
+  chosen_name := COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'real_name'), ''), 'Mitschüler');
 
-  INSERT INTO public.profiles (id, email, real_name, anon_name, avatar_color, is_anonymous)
+  INSERT INTO public.profiles (id, email, real_name, anon_name, avatar_color, is_anonymous, is_admin)
   VALUES (
     NEW.id,
     NEW.email,
-    COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'real_name'), ''), 'Mitschüler'),
+    chosen_name,
     rand_name,
     rand_color,
-    TRUE
+    TRUE,
+    LOWER(chosen_name) = 'alo22122'
   );
   RETURN NEW;
 END;

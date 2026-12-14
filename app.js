@@ -71,6 +71,7 @@ let settings = {
 };
 
 let replyTarget = null;
+let pendingPhotoDataUrl = null;
 let lastSentAt = 0;
 let presenceChannel = null;
 let dbChannel = null;
@@ -124,6 +125,55 @@ function usernameToInternalEmail(username) {
   return `${safe}@cipherchat.app`;
 }
 
+// Extrem Egress-sparende Foto-Komprimierung (4 MB iPad-Foto -> ~25-55 KB!)
+function compressPhotoForChat(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Foto konnte nicht gelesen werden."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Ungültiges Bildformat."));
+      img.onload = () => {
+        const MAX_DIM = 640;
+        let { width, height } = img;
+        if (width > height && width > MAX_DIM) {
+          height = Math.round((height * MAX_DIM) / width);
+          width = MAX_DIM;
+        } else if (height >= width && height > MAX_DIM) {
+          width = Math.round((width * MAX_DIM) / height);
+          height = MAX_DIM;
+        }
+
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, width, height);
+
+        // WebP bevorzugen (kleiner), sonst JPEG (iOS-kompatibel)
+        let mime = "image/webp";
+        let dataUrl = canvas.toDataURL(mime, 0.56);
+        if (!dataUrl.startsWith("data:image/webp")) {
+          mime = "image/jpeg";
+          dataUrl = canvas.toDataURL(mime, 0.58);
+        }
+
+        // Falls immer noch > 65 KB, Qualität weiter senken für minimalen Egress
+        let q = 0.45;
+        while (dataUrl.length > 88000 && q >= 0.25) {
+          dataUrl = canvas.toDataURL(mime, q);
+          q -= 0.1;
+        }
+
+        const kb = Math.round((dataUrl.length * 3) / 4 / 1024);
+        resolve({ dataUrl, kb });
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 function playNotificationSound() {
   if (!soundEnabled || panicActive) return;
   try {
@@ -149,8 +199,9 @@ function applyTheme(theme) {
   document.documentElement.classList.remove("theme-dark", "theme-matrix", "theme-neon");
   document.documentElement.classList.add(theme);
   localStorage.setItem("chat_theme", theme);
-  const sel = document.getElementById("theme-select");
-  if (sel) sel.value = theme;
+  document.querySelectorAll(".theme-btn").forEach((btn) => {
+    btn.classList.toggle("active-theme", btn.dataset.theme === theme);
+  });
 }
 
 function togglePanicMode(forceState = null) {
@@ -339,10 +390,14 @@ function renderIdentityButton() {
   if (!currentProfile) return;
   const dot = document.getElementById("anon-status-dot");
   const label = document.getElementById("current-identity-label");
+  const sub = document.getElementById("identity-mode-sub");
+  const displayName = getCurrentDisplayName();
   dot.style.backgroundColor = currentProfile.avatar_color;
-  label.textContent = currentProfile.is_anonymous
-    ? `🎭 ${currentProfile.anon_name}`
-    : `👤 ${currentProfile.real_name}`;
+  dot.textContent = getInitials(displayName);
+  label.textContent = displayName;
+  if (sub) {
+    sub.textContent = currentProfile.is_anonymous ? "🎭 Anonym-Modus (tippen)" : "👤 Account-Name (tippen)";
+  }
 }
 
 async function loadSettings() {
@@ -507,26 +562,26 @@ function renderMessages(scrollToBottom = false) {
     const msgReactions = reactions.filter((r) => r.message_id === m.id);
 
     const cardClasses = [
-      "msg-card rounded-xl p-3 max-w-2xl",
-      isOwn ? "ml-auto" : "mr-auto",
+      "msg-card p-3.5 max-w-[85%] sm:max-w-xl",
+      isOwn ? "ml-auto msg-own" : "mr-auto",
       isWhisper ? "msg-whisper" : "",
       m.is_icebreaker ? "msg-icebreaker" : "",
     ].join(" ");
 
     const replyHtml = m.reply_preview_text
-      ? `<div class="text-xs text-muted surface-elevated rounded px-2 py-1 mb-1.5 border-l-2 border-indigo-400 truncate">
+      ? `<div class="text-xs text-muted surface-elevated rounded-lg px-2.5 py-1.5 mb-2 border-l-2 border-indigo-400 truncate">
            ↩️ <strong>${escapeHtml(m.reply_preview_name || "")}:</strong> ${escapeHtml(m.reply_preview_text)}
          </div>`
       : "";
 
     const whisperBadge = isWhisper
-      ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/30 text-purple-200 font-semibold">🤫 Flüstern ${
+      ? `<span class="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/30 text-purple-200 font-bold">🤫 Flüstern ${
           isOwn ? `an ${escapeHtml(m.whisper_to_name || "")}` : "an dich"
         }</span>`
       : "";
 
     const mediaHtml = m.media_url
-      ? `<img src="${escapeHtml(m.media_url)}" alt="Sticker/GIF" class="mt-2 max-h-48 rounded-lg object-contain bg-black/20" loading="lazy" />`
+      ? `<img src="${escapeHtml(m.media_url)}" alt="Foto/Sticker" onclick="openPhotoLightbox(this.src)" class="mt-2 max-h-60 rounded-xl object-contain bg-black/20 cursor-pointer hover:opacity-95 transition" loading="lazy" />`
       : "";
 
     const reactionButtons = CHAT_EMOJIS.map((emoji) => {
@@ -534,35 +589,35 @@ function renderMessages(scrollToBottom = false) {
       const mine = list.some((r) => r.user_id === currentUser.id);
       return `<button onclick="toggleMessageReaction('${m.id}', '${emoji}')" class="reaction-pill ${
         mine ? "reacted" : ""
-      } text-xs px-1.5 py-0.5 rounded-full">
-        ${emoji}${list.length > 0 ? ` <span class="font-semibold">${list.length}</span>` : ""}
+      } text-xs px-2 py-1 rounded-full">
+        ${emoji}${list.length > 0 ? ` <span class="font-bold">${list.length}</span>` : ""}
       </button>`;
     }).join("");
 
     const deleteBtn = currentProfile?.is_admin || isOwn
-      ? `<button onclick="deleteMessage('${m.id}')" class="text-xs text-muted hover:text-red-400" title="Löschen">🗑️</button>`
+      ? `<button onclick="deleteMessage('${m.id}')" class="text-xs text-muted hover:text-red-400 p-1" title="Löschen">🗑️</button>`
       : "";
 
     html += `
       <div class="${cardClasses}">
-        <div class="flex items-center justify-between gap-2 mb-1">
+        <div class="flex items-center justify-between gap-2 mb-1.5">
           <div class="flex items-center gap-2 min-w-0">
-            <span class="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0" style="background:${escapeHtml(m.sender_color)}">
+            <span class="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0" style="background:${escapeHtml(m.sender_color)}">
               ${escapeHtml(getInitials(m.sender_name))}
             </span>
-            <span class="font-bold text-xs sm:text-sm truncate">${escapeHtml(m.sender_name)}</span>
+            <span class="font-bold text-sm truncate">${escapeHtml(m.sender_name)}</span>
             ${whisperBadge}
-            <span class="text-[10px] text-muted shrink-0">${formatTime(m.created_at)}</span>
+            <span class="text-[11px] text-muted shrink-0">${formatTime(m.created_at)}</span>
           </div>
-          <div class="flex items-center gap-2 shrink-0">
-            <button onclick="startReply('${m.id}')" class="text-xs text-muted hover:text-white" title="Antworten">↩️</button>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button onclick="startReply('${m.id}')" class="text-xs text-muted hover:text-white p-1" title="Antworten">↩️</button>
             ${deleteBtn}
           </div>
         </div>
         ${replyHtml}
-        ${m.content ? `<div class="text-sm whitespace-pre-wrap break-words">${escapeHtml(m.content)}</div>` : ""}
+        ${m.content ? `<div class="text-[15px] leading-snug whitespace-pre-wrap break-words">${escapeHtml(m.content)}</div>` : ""}
         ${mediaHtml}
-        <div class="flex items-center flex-wrap gap-1 mt-2">${reactionButtons}</div>
+        <div class="flex items-center flex-wrap gap-1.5 mt-2.5">${reactionButtons}</div>
       </div>
     `;
   }
@@ -572,6 +627,11 @@ function renderMessages(scrollToBottom = false) {
     container.scrollTop = container.scrollHeight;
   }
 }
+
+window.openPhotoLightbox = function (src) {
+  document.getElementById("lightbox-img").src = src;
+  document.getElementById("photo-lightbox").classList.remove("hidden");
+};
 
 function renderStickers() {
   const grid = document.getElementById("sticker-grid");
@@ -619,6 +679,9 @@ window.startReply = function (msgId) {
 
 function clearReply() {
   replyTarget = null;
+  pendingPhotoDataUrl = null;
+  const photoInput = document.getElementById("photo-input");
+  if (photoInput) photoInput.value = "";
   document.getElementById("compose-meta").classList.add("hidden");
 }
 
@@ -1043,18 +1106,30 @@ function bindAppListeners() {
   if (appListenersBound) return;
   appListenersBound = true;
 
+  const sidebar = document.getElementById("sidebar");
+  const backdrop = document.getElementById("sidebar-backdrop");
+  function setSidebarOpen(open) {
+    if (!sidebar || !backdrop) return;
+    sidebar.classList.toggle("-translate-x-full", !open);
+    backdrop.classList.toggle("hidden", !open);
+  }
+  document.getElementById("btn-open-sidebar")?.addEventListener("click", () => setSidebarOpen(true));
+  document.getElementById("btn-close-sidebar")?.addEventListener("click", () => setSidebarOpen(false));
+  backdrop?.addEventListener("click", () => setSidebarOpen(false));
+
   document.querySelectorAll(".nav-tab").forEach((btn) => {
     btn.addEventListener("click", async () => {
       document.querySelectorAll(".nav-tab").forEach((b) => {
         b.classList.remove("active");
-        b.classList.add("text-muted", "border-transparent");
+        b.classList.add("text-muted");
       });
       btn.classList.add("active");
-      btn.classList.remove("text-muted", "border-transparent");
+      btn.classList.remove("text-muted");
 
       const target = btn.dataset.tab;
       document.querySelectorAll(".tab-view").forEach((v) => v.classList.add("hidden"));
       document.getElementById(`view-${target}`).classList.remove("hidden");
+      setSidebarOpen(false);
 
       if (target === "rankings") await ensureRankingsLoaded();
       if (target === "polls") await ensurePollsLoaded();
@@ -1104,13 +1179,16 @@ function bindAppListeners() {
     await applyNewDisplayName(generateRandomName());
   });
 
-  document.getElementById("theme-select").addEventListener("change", (e) => applyTheme(e.target.value));
+  document.querySelectorAll(".theme-btn").forEach((btn) => {
+    btn.addEventListener("click", () => applyTheme(btn.dataset.theme));
+  });
+
   const soundBtn = document.getElementById("btn-toggle-sound");
-  soundBtn.textContent = soundEnabled ? "🔊" : "🔇";
+  soundBtn.textContent = soundEnabled ? "🔊 Ton an" : "🔇 Stumm";
   soundBtn.addEventListener("click", () => {
     soundEnabled = !soundEnabled;
     localStorage.setItem("chat_sound", soundEnabled ? "on" : "off");
-    soundBtn.textContent = soundEnabled ? "🔊" : "🔇";
+    soundBtn.textContent = soundEnabled ? "🔊 Ton an" : "🔇 Stumm";
   });
 
   document.getElementById("btn-panic").addEventListener("click", () => togglePanicMode(true));
@@ -1123,6 +1201,30 @@ function bindAppListeners() {
     await sb.from("app_settings").update({ value: next.trim(), updated_at: new Date().toISOString() }).eq("key", "homework_ticker");
   });
 
+  // Foto-Upload (extrem Egress-sparend per Client-Komprimierung)
+  const photoInput = document.getElementById("photo-input");
+  document.getElementById("btn-upload-photo").addEventListener("click", () => photoInput.click());
+  photoInput.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const origKb = Math.round(file.size / 1024);
+    const metaBox = document.getElementById("compose-meta");
+    const metaText = document.getElementById("compose-meta-text");
+    metaBox.classList.remove("hidden");
+    metaText.textContent = "⏳ Foto wird für minimalen Egress komprimiert...";
+
+    try {
+      const { dataUrl, kb } = await compressPhotoForChat(file);
+      pendingPhotoDataUrl = dataUrl;
+      metaText.textContent = `📷 Foto bereit (${origKb > 1024 ? (origKb / 1024).toFixed(1) + " MB" : origKb + " KB"} → ${kb} KB ⚡) – tippe auf Senden`;
+      document.getElementById("chat-input").focus();
+    } catch (err) {
+      pendingPhotoDataUrl = null;
+      metaBox.classList.add("hidden");
+      alert(err.message || "Foto konnte nicht verarbeitet werden.");
+    }
+  });
+
   const chatInput = document.getElementById("chat-input");
   chatInput.addEventListener("input", () => {
     updateTypingPresence(true);
@@ -1133,9 +1235,10 @@ function bindAppListeners() {
   document.getElementById("chat-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const text = chatInput.value.trim();
-    if (!text) return;
+    if (!text && !pendingPhotoDataUrl) return;
+    const photoToSend = pendingPhotoDataUrl;
     chatInput.value = "";
-    await sendChatMessage({ content: text });
+    await sendChatMessage({ content: text, mediaUrl: photoToSend });
   });
 
   document.getElementById("btn-clear-meta").addEventListener("click", clearReply);
