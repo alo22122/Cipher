@@ -85,20 +85,19 @@
       </div>
 
       <form id="auth-form" class="space-y-4">
-        <div id="register-fields" class="hidden space-y-4">
-          <div>
-            <label class="block text-xs font-semibold uppercase tracking-wider text-muted mb-1">Echter Name (nur für dich / Admin)</label>
-            <input id="auth-real-name" type="text" placeholder="z. B. Max Mustermann" class="input-field w-full rounded-lg px-3 py-2.5 text-sm" />
+        <div>
+          <label class="block text-xs font-semibold uppercase tracking-wider text-muted mb-1">Benutzername</label>
+          <div class="flex gap-2">
+            <input id="auth-username" type="text" required minlength="2" maxlength="28" placeholder="z. B. Shadow99 oder Schlafender Döner" class="input-field flex-1 rounded-lg px-3 py-2.5 text-sm" />
+            <button type="button" id="btn-auth-random-name" class="px-3 py-2.5 rounded-lg surface-elevated border border-theme text-sm hover:opacity-80 shrink-0" title="Zufälligen Benutzernamen generieren">🎲</button>
           </div>
+        </div>
+
+        <div id="register-fields" class="hidden space-y-4">
           <div>
             <label class="block text-xs font-semibold uppercase tracking-wider text-muted mb-1">Geheimes Klassen-Passwort</label>
             <input id="auth-class-pw" type="password" placeholder="Klassen-Code eingeben" class="input-field w-full rounded-lg px-3 py-2.5 text-sm" />
           </div>
-        </div>
-
-        <div>
-          <label class="block text-xs font-semibold uppercase tracking-wider text-muted mb-1">E-Mail</label>
-          <input id="auth-email" type="email" required placeholder="name@beispiel.de" class="input-field w-full rounded-lg px-3 py-2.5 text-sm" />
         </div>
 
         <div>
@@ -142,12 +141,15 @@
         </span>
       </div>
 
-      <!-- CONTROLS: PRIVATSPHÄRE, THEME, SOUND, PANIK, LOGOUT -->
+      <!-- CONTROLS: PRIVATSPHÄRE, NAME ÄNDERN, RANDOM NAME, THEME, SOUND, PANIK, LOGOUT -->
       <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-        <button id="btn-toggle-anon" class="flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg surface-elevated border border-theme font-medium" title="Zwischen anonymem Namen und echtem Namen wechseln">
+        <button id="btn-toggle-anon" class="flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg surface-elevated border border-theme font-medium" title="Zwischen anonymem Namen und Account-Namen wechseln">
           <span id="anon-status-dot" class="w-2.5 h-2.5 rounded-full"></span>
           <span id="current-identity-label">Anonym</span>
         </button>
+
+        <button id="btn-rename-user" class="text-xs px-2.5 py-1.5 rounded-lg surface-elevated border border-theme hover:opacity-80" title="Benutzernamen ändern">✏️ Name</button>
+        <button id="btn-random-name" class="text-xs px-2.5 py-1.5 rounded-lg surface-elevated border border-theme hover:opacity-80" title="Neuen Zufallsnamen generieren">🎲 Random</button>
 
         <select id="theme-select" class="text-xs px-2 py-1.5 rounded-lg surface-elevated border border-theme cursor-pointer">
           <option value="theme-dark">🌑 Dark</option>

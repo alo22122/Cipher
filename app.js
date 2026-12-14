@@ -158,8 +158,43 @@ function updateBreakCountdown() {
   el.textContent = `⏱️ ${nextEvent.label} in ${timeStr}`;
 }
 
+const RANDOM_ADJECTIVES = [
+  "Schlafender", "Fliegender", "Verwirrter", "Turbo", "Heimlicher",
+  "Tanzender", "Epischer", "Knuspriger", "Müder", "Wilder",
+  "Legendärer", "Unsichtbarer", "Lachender", "Cyber", "Hyper",
+  "Geheimer", "Neon", "Chaos", "Chilliger", "Mysteriöser"
+];
+
+const RANDOM_NOUNS = [
+  "Döner", "Kaktus", "Toaster", "Pinguin", "Kartoffel-King",
+  "Lama", "Biber", "Brokkoli", "Ninja", "Keks",
+  "Waschbär", "Phantom", "Geist", "Panda", "Krake",
+  "Fuchs", "Drache", "Komet", "Wolf", "Roboter"
+];
+
+function generateRandomName() {
+  const adj = RANDOM_ADJECTIVES[Math.floor(Math.random() * RANDOM_ADJECTIVES.length)];
+  const noun = RANDOM_NOUNS[Math.floor(Math.random() * RANDOM_NOUNS.length)];
+  const num = Math.floor(Math.random() * 90 + 10);
+  return `${adj} ${noun} ${num}`;
+}
+
+function usernameToInternalEmail(username) {
+  const normalized = username
+    .trim()
+    .toLowerCase()
+    .replace(/ä/g, "ae")
+    .replace(/ö/g, "oe")
+    .replace(/ü/g, "ue")
+    .replace(/ß/g, "ss")
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  const safe = normalized || "user";
+  return `${safe}@cipher.local`;
+}
+
 // ============================================================
-// AUTHENTIFIZIERUNG
+// AUTHENTIFIZIERUNG (NUR BENUTZERNAME, KEINE E-MAIL)
 // ============================================================
 function setupAuthUI() {
   const tabLogin = document.getElementById("tab-login");
@@ -168,6 +203,12 @@ function setupAuthUI() {
   const submitBtn = document.getElementById("auth-submit");
   const errBox = document.getElementById("auth-error");
   const okBox = document.getElementById("auth-success");
+  const usernameInput = document.getElementById("auth-username");
+
+  document.getElementById("btn-auth-random-name").addEventListener("click", () => {
+    usernameInput.value = generateRandomName();
+    usernameInput.focus();
+  });
 
   function switchMode(mode) {
     authMode = mode;
@@ -198,18 +239,24 @@ function setupAuthUI() {
     errBox.classList.add("hidden");
     okBox.classList.add("hidden");
 
-    const email = document.getElementById("auth-email").value.trim();
+    const username = usernameInput.value.trim();
     const password = document.getElementById("auth-password").value;
+
+    if (username.length < 2) {
+      errBox.textContent = "Bitte gib einen Benutzernamen mit mindestens 2 Zeichen ein.";
+      errBox.classList.remove("hidden");
+      return;
+    }
+
+    const internalEmail = usernameToInternalEmail(username);
 
     submitBtn.disabled = true;
     try {
       if (authMode === "login") {
-        const { error } = await sb.auth.signInWithPassword({ email, password });
-        if (error) throw error;
+        const { error } = await sb.auth.signInWithPassword({ email: internalEmail, password });
+        if (error) throw new Error("Benutzername oder Passwort falsch.");
       } else {
-        const realName = document.getElementById("auth-real-name").value.trim();
         const classPw = document.getElementById("auth-class-pw").value.trim();
-        if (!realName) throw new Error("Bitte gib deinen echten Namen ein.");
         if (!classPw) throw new Error("Bitte gib das geheime Klassen-Passwort ein.");
 
         const { data: pwOk, error: pwErr } = await sb.rpc("check_class_password", {
@@ -219,14 +266,13 @@ function setupAuthUI() {
         if (!pwOk) throw new Error("Falsches Klassen-Passwort! Frag deine Klasse nach dem Code.");
 
         const { data, error } = await sb.auth.signUp({
-          email,
+          email: internalEmail,
           password,
-          options: { data: { real_name: realName } },
+          options: { data: { real_name: username } },
         });
         if (error) throw error;
         if (!data.session) {
-          okBox.textContent = "Account erstellt! Bitte bestätige kurz deine E-Mail-Adresse und logge dich danach ein.";
-          okBox.classList.remove("hidden");
+          throw new Error("Bitte in Supabase unter Authentication → Providers → Email 'Confirm email' ausschalten, damit der Login ohne E-Mail funktioniert.");
         }
       }
     } catch (err) {
@@ -894,6 +940,33 @@ function bindAppListeners() {
         presenceChannel.track({ user_id: currentUser.id, name: getCurrentDisplayName(), is_typing: false });
       }
     }
+  });
+
+  async function applyNewDisplayName(newName) {
+    const cleaned = newName.trim().slice(0, 28);
+    if (cleaned.length < 2) return alert("Der Name muss mindestens 2 Zeichen lang sein.");
+    const { error } = await sb
+      .from("profiles")
+      .update({ anon_name: cleaned, is_anonymous: true })
+      .eq("id", currentUser.id);
+    if (error) return alert("Name konnte nicht geändert werden: " + error.message);
+    currentProfile.anon_name = cleaned;
+    currentProfile.is_anonymous = true;
+    renderIdentityButton();
+    loadClassMembers();
+    if (presenceChannel) {
+      presenceChannel.track({ user_id: currentUser.id, name: getCurrentDisplayName(), is_typing: false });
+    }
+  }
+
+  document.getElementById("btn-rename-user").addEventListener("click", async () => {
+    const next = prompt("Neuen Benutzernamen eingeben:", getCurrentDisplayName());
+    if (next === null) return;
+    await applyNewDisplayName(next);
+  });
+
+  document.getElementById("btn-random-name").addEventListener("click", async () => {
+    await applyNewDisplayName(generateRandomName());
   });
 
   document.getElementById("theme-select").addEventListener("change", (e) => applyTheme(e.target.value));
