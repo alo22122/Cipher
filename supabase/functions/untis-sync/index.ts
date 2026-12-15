@@ -2,9 +2,12 @@
 // Holt den aktuellen Wochenplan (inkl. Entfall & Vertretung) von WebUntis
 // und speichert ihn gecacht in public.app_settings (key = 'untis_timetable_cache').
 //
-// Benötigte Secrets in Supabase (Edge Functions -> Secrets):
+// WICHTIG in Supabase Dashboard -> Edge Functions -> untis-sync -> Details:
+//   "Enforce JWT Verification" / "Verify JWT" auf AUS stellen!
+//
+// Secrets in Supabase (Edge Functions -> Secrets):
 //   UNTIS_SERVER   = helmholtz-hilden.webuntis.com
-//   UNTIS_SCHOOL   = helmholtz-hilden
+//   UNTIS_SCHOOL   = helmholtz-hilden   (wird bei Bedarf automatisch erkannt)
 //   UNTIS_USER     = <WebUntis Benutzername>
 //   UNTIS_PASS     = <WebUntis Passwort>
 //   UNTIS_CLASS_ID = 2220
@@ -13,6 +16,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
@@ -30,13 +34,26 @@ function fmtDateYmd(d: Date): number {
 
 function getMondayToFriday(): { startDate: number; endDate: number } {
   const now = new Date();
-  const day = now.getDay(); // 0=So..6=Sa
+  const day = now.getDay();
   const diffToMon = day === 0 ? 1 : day === 6 ? 2 : 1 - day;
   const mon = new Date(now);
   mon.setDate(now.getDate() + diffToMon);
   const fri = new Date(mon);
   fri.setDate(mon.getDate() + 4);
   return { startDate: fmtDateYmd(mon), endDate: fmtDateYmd(fri) };
+}
+
+async function detectSchoolName(server: string, fallback: string): Promise<string> {
+  try {
+    const res = await fetch(`https://${server}/WebUntis/`, { redirect: "manual" });
+    const loc = res.headers.get("location") || "";
+    const match = loc.match(/school=([^&]+)/i);
+    if (match) return decodeURIComponent(match[1]);
+    const html = await res.text();
+    const htmlMatch = html.match(/school=([a-zA-Z0-9_%+-]+)/i);
+    if (htmlMatch) return decodeURIComponent(htmlMatch[1]);
+  } catch (_) {}
+  return fallback;
 }
 
 async function untisRpc(rpcUrl: string, method: string, params: Record<string, unknown>, cookie?: string) {
@@ -48,7 +65,13 @@ async function untisRpc(rpcUrl: string, method: string, params: Record<string, u
     headers,
     body: JSON.stringify({ id: "cipher-sync", method, params, jsonrpc: "2.0" }),
   });
-  const json = await res.json();
+  const text = await res.text();
+  let json: any;
+  try {
+    json = JSON.parse(text);
+  } catch (_) {
+    throw new Error(`WebUntis antwortete nicht mit JSON (HTTP ${res.status}): ${text.slice(0, 140)}`);
+  }
   if (json.error) throw new Error(`WebUntis (${method}): ${json.error.message || JSON.stringify(json.error)}`);
   return { result: json.result, setCookie: res.headers.get("set-cookie") };
 }
@@ -63,8 +86,8 @@ Deno.serve(async (req) => {
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const sb = createClient(supabaseUrl, serviceRoleKey);
 
-    const server = Deno.env.get("UNTIS_SERVER") || "helmholtz-hilden.webuntis.com";
-    const school = Deno.env.get("UNTIS_SCHOOL") || "helmholtz-hilden";
+    const server = (Deno.env.get("UNTIS_SERVER") || "helmholtz-hilden.webuntis.com").replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+    let school = Deno.env.get("UNTIS_SCHOOL") || "helmholtz-hilden";
     const user = Deno.env.get("UNTIS_USER");
     const password = Deno.env.get("UNTIS_PASS");
     const classId = Number(Deno.env.get("UNTIS_CLASS_ID") || "2220");
@@ -73,17 +96,29 @@ Deno.serve(async (req) => {
       throw new Error("UNTIS_USER oder UNTIS_PASS fehlen in den Supabase Edge Function Secrets.");
     }
 
-    const rpcUrl = `https://${server}/WebUntis/jsonrpc.do?school=${encodeURIComponent(school)}`;
+    let rpcUrl = `https://${server}/WebUntis/jsonrpc.do?school=${encodeURIComponent(school)}`;
+    let auth: { result: any; setCookie: string | null };
 
-    // 1. Login bei WebUntis
-    const auth = await untisRpc(rpcUrl, "authenticate", { user, password, client: "CipherApp" });
+    try {
+      auth = await untisRpc(rpcUrl, "authenticate", { user, password, client: "CipherApp" });
+    } catch (firstErr: any) {
+      // Falls Schulname leicht abweicht, automatisch von WebUntis erkennen und nochmal probieren
+      const detected = await detectSchoolName(server, school);
+      if (detected && detected !== school) {
+        school = detected;
+        rpcUrl = `https://${server}/WebUntis/jsonrpc.do?school=${encodeURIComponent(school)}`;
+        auth = await untisRpc(rpcUrl, "authenticate", { user, password, client: "CipherApp" });
+      } else {
+        throw firstErr;
+      }
+    }
+
     const sessionId = auth.result?.sessionId;
     const cookie = sessionId ? `JSESSIONID=${sessionId}` : (auth.setCookie?.split(";")[0] || "");
 
     try {
       const { startDate, endDate } = getMondayToFriday();
 
-      // 2. Stundenplan + Stammdaten abrufen
       const [ttRes, suRes, teRes, roRes] = await Promise.all([
         untisRpc(rpcUrl, "getTimetable", {
           options: {
@@ -136,13 +171,12 @@ Deno.serve(async (req) => {
           subject,
           teacher,
           room,
-          code: lesson.code || "", // "cancelled" | "irregular" | ""
+          code: lesson.code || "",
           info: lesson.substText || lesson.lstext || lesson.info || "",
           type: "lesson",
         });
       }
 
-      // Sortieren & Standard-Pausen dazwischen einfügen
       const timetable: Record<number, { dayName: string; blocks: any[] }> = {};
       for (let d = 1; d <= 5; d++) {
         const lessons = grouped[d].sort((a, b) => a.start.localeCompare(b.start));
@@ -171,10 +205,10 @@ Deno.serve(async (req) => {
 
       const payload = {
         syncedAt: new Date().toISOString(),
+        school,
         timetable,
       };
 
-      // 3. In app_settings cachen (minimaler Egress für alle Schüler)
       const { error: upErr } = await sb.from("app_settings").upsert({
         key: "untis_timetable_cache",
         value: JSON.stringify(payload),
@@ -182,15 +216,17 @@ Deno.serve(async (req) => {
       });
       if (upErr) throw upErr;
 
-      return new Response(JSON.stringify({ ok: true, syncedAt: payload.syncedAt }), {
+      return new Response(JSON.stringify({ ok: true, school, syncedAt: payload.syncedAt }), {
+        status: 200,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     } finally {
       await untisRpc(rpcUrl, "logout", {}, cookie).catch(() => {});
     }
   } catch (err: any) {
+    // HTTP 200 zurückgeben, damit Supabase JS die echte Fehlermeldung nicht versteckt
     return new Response(JSON.stringify({ ok: false, error: err.message || String(err) }), {
-      status: 400,
+      status: 200,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }

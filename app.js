@@ -2472,8 +2472,20 @@ function bindAppListeners() {
     btn.disabled = true;
     btn.textContent = "⏳ Synct...";
     try {
-      const { data, error } = await sb.functions.invoke("untis-sync");
-      if (error) throw error;
+      const res = await fetch(`${SUPABASE_URL}/functions/v1/untis-sync`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "apikey": SUPABASE_ANON_KEY,
+        },
+        body: JSON.stringify({}),
+      });
+      const text = await res.text();
+      let data = null;
+      try { data = JSON.parse(text); } catch (_) {}
+      if (!res.ok) {
+        throw new Error(data?.error || data?.message || `HTTP ${res.status}: ${text.slice(0, 150)}`);
+      }
       if (data && data.ok === false) throw new Error(data.error || "Untis-Fehler");
       await loadSettings();
       renderTimetableModal();
