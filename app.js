@@ -7,15 +7,67 @@ const SUPABASE_ANON_KEY = "sb_publishable_DlEv3hqZ2HsgGrFJq2kk7A_ynp3Ah8m";
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 // ============================================================
-// SCHULZEITEN FÜR DEN PAUSEN-COUNTDOWN (anpassbar)
+// EXAKTER STUNDENPLAN & PAUSENZEITEN (KLASSE 09B, MO-FR)
 // ============================================================
-const SCHOOL_SCHEDULE = [
-  { label: "1. Pause", hour: 9, minute: 30 },
-  { label: "Unterrichtsbeginn", hour: 9, minute: 50 },
-  { label: "2. Pause", hour: 11, minute: 20 },
-  { label: "Unterrichtsbeginn", hour: 11, minute: 40 },
-  { label: "Schulschluss 🎉", hour: 13, minute: 10 },
-];
+const TIMETABLE_09B = {
+  1: {
+    dayName: "Montag",
+    blocks: [
+      { start: "08:00", end: "09:35", subject: "D", teacher: "Fuß", room: "N 002", type: "lesson" },
+      { start: "09:35", end: "09:55", subject: "1. Pause", type: "break" },
+      { start: "09:55", end: "11:30", subject: "L7 / F7", teacher: "Bate/Ditz/Rits/Loib", room: "H2/N0/H116", type: "lesson" },
+      { start: "11:30", end: "11:50", subject: "2. Pause", type: "break" },
+      { start: "11:50", end: "12:35", subject: "E5", teacher: "Nieh", room: "N 002", type: "lesson" },
+      { start: "12:35", end: "13:40", subject: "Mittagspause", type: "break" },
+      { start: "13:40", end: "15:15", subject: "PK", teacher: "Fuß", room: "N 002", type: "lesson" },
+    ],
+  },
+  2: {
+    dayName: "Dienstag",
+    blocks: [
+      { start: "08:00", end: "09:35", subject: "EK", teacher: "Ditz", room: "N 002", type: "lesson" },
+      { start: "09:35", end: "09:55", subject: "1. Pause", type: "break" },
+      { start: "09:55", end: "11:30", subject: "E5", teacher: "Nieh", room: "N 002", type: "lesson" },
+      { start: "11:30", end: "11:50", subject: "2. Pause", type: "break" },
+      { start: "11:50", end: "13:20", subject: "PP / KR / ER", teacher: "Cris/Petr/Bred", room: "N 002/003", type: "lesson" },
+    ],
+  },
+  3: {
+    dayName: "Mittwoch",
+    blocks: [
+      { start: "08:00", end: "09:35", subject: "GE", teacher: "Houb", room: "N 002", type: "lesson" },
+      { start: "09:35", end: "09:55", subject: "1. Pause", type: "break" },
+      { start: "09:55", end: "11:30", subject: "CH", teacher: "Kuen", room: "H 033", type: "lesson" },
+      { start: "11:30", end: "11:50", subject: "2. Pause", type: "break" },
+      { start: "11:50", end: "12:35", subject: "SoMeK", teacher: "Ditz", room: "N 002", type: "lesson" },
+      { start: "12:35", end: "13:40", subject: "Mittagspause", type: "break" },
+      { start: "13:40", end: "15:15", subject: "D", teacher: "Fuß", room: "N 002", type: "lesson" },
+      { start: "15:15", end: "16:00", subject: "S9", teacher: "Siva", room: "N 001", type: "lesson" },
+    ],
+  },
+  4: {
+    dayName: "Donnerstag",
+    blocks: [
+      { start: "08:00", end: "09:35", subject: "PH", teacher: "Koch", room: "H 037", type: "lesson" },
+      { start: "09:35", end: "09:55", subject: "1. Pause", type: "break" },
+      { start: "09:55", end: "11:30", subject: "F7 / L7", teacher: "Ditz/Rits/Bate/Loib", room: "N0/H116", type: "lesson" },
+      { start: "11:30", end: "11:50", subject: "2. Pause", type: "break" },
+      { start: "11:50", end: "12:35", subject: "E5", teacher: "Nieh", room: "N 002", type: "lesson" },
+      { start: "12:35", end: "13:40", subject: "Mittagspause", type: "break" },
+      { start: "13:40", end: "15:15", subject: "KU", teacher: "Siva", room: "H 028", type: "lesson" },
+    ],
+  },
+  5: {
+    dayName: "Freitag",
+    blocks: [
+      { start: "08:00", end: "09:35", subject: "M", teacher: "Ritt", room: "N 002", type: "lesson" },
+      { start: "09:35", end: "09:55", subject: "1. Pause", type: "break" },
+      { start: "09:55", end: "11:30", subject: "PK / BE / If/M / S9", teacher: "Daen/Bred/Wald/Siva", room: "H2/N0/H1", type: "lesson" },
+      { start: "11:30", end: "11:50", subject: "2. Pause", type: "break" },
+      { start: "11:50", end: "13:20", subject: "SP", teacher: "Wink", room: "NTH2", type: "lesson" },
+    ],
+  },
+};
 
 const CHAT_EMOJIS = ["😂", "💀", "❤️", "🔥", "👍"];
 const CONFESSION_EMOJIS = ["❤️", "😢", "😂", "🤯", "🫂"];
@@ -313,41 +365,119 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ============================================================
-// PAUSEN-COUNTDOWN
+// PAUSEN-COUNTDOWN & 09B STUNDENPLAN
 // ============================================================
+function parseTimeToday(now, hhmm) {
+  const [h, m] = hhmm.split(":").map(Number);
+  const d = new Date(now);
+  d.setHours(h, m, 0, 0);
+  return d;
+}
+
+function formatDiff(diffMs) {
+  const totalSec = Math.max(0, Math.floor(diffMs / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  return hrs > 0
+    ? `${hrs}h ${String(mins).padStart(2, "0")}m`
+    : `${mins}m ${String(secs).padStart(2, "0")}s`;
+}
+
 function updateBreakCountdown() {
   const el = document.getElementById("break-countdown");
+  const curEl = document.getElementById("current-lesson-label");
   if (!el) return;
+
   const now = new Date();
   const day = now.getDay();
-  if (day === 0 || day === 6) {
+  const todayPlan = TIMETABLE_09B[day];
+
+  if (!todayPlan) {
+    if (curEl) curEl.textContent = "Kein Unterricht heute";
     el.textContent = "🎉 Wochenende!";
     return;
   }
 
-  let nextEvent = null;
-  for (const item of SCHOOL_SCHEDULE) {
-    const target = new Date(now);
-    target.setHours(item.hour, item.minute, 0, 0);
-    if (target > now) {
-      nextEvent = { ...item, diffMs: target - now };
-      break;
-    }
-  }
+  const blocks = todayPlan.blocks;
+  const firstStart = parseTimeToday(now, blocks[0].start);
+  const lastEnd = parseTimeToday(now, blocks[blocks.length - 1].end);
 
-  if (!nextEvent) {
-    el.textContent = "🏠 Schule vorbei!";
+  if (now < firstStart) {
+    if (curEl) curEl.textContent = `Gleich: ${blocks[0].subject} (${blocks[0].room})`;
+    el.textContent = `⏱️ Start in ${formatDiff(firstStart - now)}`;
     return;
   }
 
-  const totalSec = Math.floor(nextEvent.diffMs / 1000);
-  const hrs = Math.floor(totalSec / 3600);
-  const mins = Math.floor((totalSec % 3600) / 60);
-  const secs = totalSec % 60;
-  const timeStr = hrs > 0
-    ? `${hrs}h ${String(mins).padStart(2, "0")}m`
-    : `${mins}m ${String(secs).padStart(2, "0")}s`;
-  el.textContent = `⏱️ ${nextEvent.label} in ${timeStr}`;
+  if (now >= lastEnd) {
+    if (curEl) curEl.textContent = `${todayPlan.dayName} geschafft!`;
+    el.textContent = "🏠 Schulschluss!";
+    return;
+  }
+
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    const start = parseTimeToday(now, b.start);
+    const end = parseTimeToday(now, b.end);
+    if (now >= start && now < end) {
+      const next = blocks[i + 1];
+      if (b.type === "break") {
+        if (curEl) curEl.textContent = `☕ Jetzt: ${b.subject}`;
+        el.textContent = next
+          ? `⏱️ ${next.subject} in ${formatDiff(end - now)}`
+          : `⏱️ Ende in ${formatDiff(end - now)}`;
+      } else {
+        if (curEl) curEl.textContent = `📖 ${b.subject} (${b.room || b.teacher || ""})`;
+        const nextLabel = next
+          ? (next.type === "break" ? next.subject : next.subject)
+          : "Schulschluss 🎉";
+        el.textContent = `⏱️ ${nextLabel} in ${formatDiff(end - now)}`;
+      }
+      return;
+    }
+  }
+}
+
+function renderTimetableModal() {
+  const grid = document.getElementById("timetable-grid");
+  if (!grid) return;
+  const today = new Date().getDay();
+
+  grid.innerHTML = `
+    <div class="grid grid-cols-1 sm:grid-cols-5 gap-3">
+      ${[1, 2, 3, 4, 5]
+        .map((dayNum) => {
+          const d = TIMETABLE_09B[dayNum];
+          const isToday = dayNum === today;
+          const endTime = d.blocks[d.blocks.length - 1].end;
+          return `
+            <div class="surface-elevated rounded-2xl p-3 border ${isToday ? "border-indigo-400 ring-1 ring-indigo-400/40" : "border-theme"} space-y-2">
+              <div class="flex items-center justify-between pb-1.5 border-b border-theme">
+                <span class="font-extrabold text-sm ${isToday ? "text-accent" : ""}">${d.dayName}${isToday ? " (Heute)" : ""}</span>
+                <span class="text-[10px] text-muted font-mono">bis ${endTime}</span>
+              </div>
+              <div class="space-y-1.5">
+                ${d.blocks
+                  .map((b) =>
+                    b.type === "break"
+                      ? `<div class="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-400 font-semibold flex justify-between">
+                           <span>☕ ${escapeHtml(b.subject)}</span>
+                           <span class="font-mono">${b.start}–${b.end}</span>
+                         </div>`
+                      : `<div class="surface-card border border-theme rounded-xl px-2.5 py-2 text-xs">
+                           <div class="flex justify-between items-center gap-1">
+                             <span class="font-extrabold truncate">${escapeHtml(b.subject)}</span>
+                             <span class="text-[10px] font-mono text-muted shrink-0">${b.start}–${b.end}</span>
+                           </div>
+                           <div class="text-[11px] text-muted truncate mt-0.5">${escapeHtml(b.teacher || "")}${b.room ? ` • ${escapeHtml(b.room)}` : ""}</div>
+                         </div>`
+                  )
+                  .join("")}
+              </div>
+            </div>`;
+        })
+        .join("")}
+    </div>`;
 }
 
 // ============================================================
@@ -2287,6 +2417,18 @@ function bindAppListeners() {
   });
 
   document.getElementById("admin-refresh-audit").addEventListener("click", loadAdminAudit);
+
+  const ttModal = document.getElementById("timetable-modal");
+  document.getElementById("btn-open-timetable")?.addEventListener("click", () => {
+    renderTimetableModal();
+    ttModal?.classList.remove("hidden");
+  });
+  document.getElementById("btn-close-timetable")?.addEventListener("click", () => {
+    ttModal?.classList.add("hidden");
+  });
+  ttModal?.addEventListener("click", (e) => {
+    if (e.target === ttModal) ttModal.classList.add("hidden");
+  });
 }
 
 // ============================================================

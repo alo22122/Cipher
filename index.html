@@ -167,12 +167,16 @@
           <span class="text-lg">🛡️</span><span>Admin-Panel</span>
         </button>
 
-        <!-- Pausen-Countdown Karte -->
+        <!-- Pausen-Countdown & 09B Stundenplan Karte -->
         <div class="pt-3">
-          <div class="surface-card border border-theme rounded-2xl p-3">
-            <div class="text-[11px] uppercase tracking-wider font-bold text-muted mb-1">Nächste Pause</div>
+          <button type="button" id="btn-open-timetable" class="w-full text-left surface-card border border-theme rounded-2xl p-3 hover:opacity-90 active:scale-[0.99] transition">
+            <div class="flex items-center justify-between mb-1">
+              <span class="text-[11px] uppercase tracking-wider font-bold text-muted">📅 09B • Live</span>
+              <span class="text-[10px] text-accent font-bold">Plan ›</span>
+            </div>
+            <div id="current-lesson-label" class="text-xs font-semibold truncate mb-0.5">Lädt...</div>
             <div id="break-countdown" class="font-mono font-bold text-sm text-accent">⏱️ Lädt...</div>
-          </div>
+          </button>
         </div>
 
         <!-- Theme & Sound -->
@@ -519,6 +523,20 @@
     </div>
   </div>
 
-  <script src="app.js?v=9"></script>
+  <!-- ==================== 09B STUNDENPLAN MODAL ==================== -->
+  <div id="timetable-modal" class="hidden fixed inset-0 z-[8500] bg-black/75 flex items-center justify-center p-3 sm:p-6">
+    <div class="surface-card border border-theme rounded-3xl w-full max-w-5xl max-h-[88dvh] flex flex-col overflow-hidden shadow-2xl">
+      <div class="px-5 py-4 border-b border-theme flex items-center justify-between">
+        <div>
+          <h2 class="text-lg font-extrabold">📅 Stundenplan 09B</h2>
+          <p class="text-xs text-muted">Pausen: 09:35–09:55 • 11:30–11:50 • Mittag (Mo/Mi/Do): 12:35–13:40</p>
+        </div>
+        <button id="btn-close-timetable" class="w-9 h-9 rounded-xl surface-elevated border border-theme font-bold">✕</button>
+      </div>
+      <div id="timetable-grid" class="p-4 overflow-auto flex-1"></div>
+    </div>
+  </div>
+
+  <script src="app.js?v=10"></script>
 </body>
 </html>
