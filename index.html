@@ -144,59 +144,74 @@
 
       <!-- Navigation -->
       <nav class="p-3 space-y-1.5 flex-1 overflow-y-auto">
-        <button data-tab="chat" class="nav-tab active w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold transition">
+        <button data-tab="chat" class="nav-tab active w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold transition">
           <span class="text-lg">💬</span><span>Klassen-Chat</span>
         </button>
-        <button data-tab="rankings" class="nav-tab w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-muted transition">
+        <button data-tab="dms" class="nav-tab w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-bold text-muted transition">
+          <span class="flex items-center gap-3"><span class="text-lg">💌</span><span>DMs</span></span>
+          <span id="dm-unread-badge" class="hidden text-[10px] px-2 py-0.5 rounded-full bg-red-500 text-white font-extrabold">NEU</span>
+        </button>
+        <button data-tab="posts" class="nav-tab w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold text-muted transition">
+          <span class="text-lg">📝</span><span>Posts / Blog</span>
+        </button>
+        <button data-tab="rankings" class="nav-tab w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold text-muted transition">
           <span class="text-lg">🏆</span><span>Rankings</span>
         </button>
-        <button data-tab="polls" class="nav-tab w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-muted transition">
+        <button data-tab="polls" class="nav-tab w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold text-muted transition">
           <span class="text-lg">📊</span><span>Live-Umfragen</span>
         </button>
-        <button data-tab="confessions" class="nav-tab w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-muted transition">
+        <button data-tab="confessions" class="nav-tab w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold text-muted transition">
           <span class="text-lg">🤫</span><span>Beichtstuhl</span>
         </button>
-        <button data-tab="admin" id="tab-btn-admin" class="hidden nav-tab w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-amber-400 transition">
+        <button data-tab="admin" id="tab-btn-admin" class="hidden nav-tab w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold text-amber-400 transition">
           <span class="text-lg">🛡️</span><span>Admin-Panel</span>
         </button>
 
         <!-- Pausen-Countdown Karte -->
-        <div class="pt-4">
-          <div class="surface-card border border-theme rounded-2xl p-3.5">
+        <div class="pt-3">
+          <div class="surface-card border border-theme rounded-2xl p-3">
             <div class="text-[11px] uppercase tracking-wider font-bold text-muted mb-1">Nächste Pause</div>
             <div id="break-countdown" class="font-mono font-bold text-sm text-accent">⏱️ Lädt...</div>
           </div>
         </div>
 
         <!-- Theme & Sound -->
-        <div class="pt-2">
-          <div class="surface-card border border-theme rounded-2xl p-3.5 space-y-2.5">
+        <div class="pt-1">
+          <div class="surface-card border border-theme rounded-2xl p-3 space-y-2">
             <div class="flex items-center justify-between">
               <span class="text-xs font-bold text-muted">Design</span>
               <button id="btn-toggle-sound" class="text-xs px-2.5 py-1 rounded-lg surface-elevated border border-theme font-semibold">🔊 Ton an</button>
             </div>
             <div class="grid grid-cols-3 gap-1.5" id="theme-buttons">
-              <button data-theme="theme-dark" class="theme-btn py-2 rounded-lg text-xs font-bold surface-elevated border border-theme">🌑 Dark</button>
-              <button data-theme="theme-matrix" class="theme-btn py-2 rounded-lg text-xs font-bold surface-elevated border border-theme">💚 Matrix</button>
-              <button data-theme="theme-neon" class="theme-btn py-2 rounded-lg text-xs font-bold surface-elevated border border-theme">⚡ Neon</button>
+              <button data-theme="theme-dark" class="theme-btn py-1.5 rounded-lg text-xs font-bold surface-elevated border border-theme">🌑 Dark</button>
+              <button data-theme="theme-matrix" class="theme-btn py-1.5 rounded-lg text-xs font-bold surface-elevated border border-theme">💚 Matrix</button>
+              <button data-theme="theme-neon" class="theme-btn py-1.5 rounded-lg text-xs font-bold surface-elevated border border-theme">⚡ Neon</button>
             </div>
           </div>
         </div>
       </nav>
 
       <!-- Profil-Karte unten -->
-      <div class="p-3 border-t border-theme surface-card space-y-2.5">
+      <div class="p-3 border-t border-theme surface-card space-y-2">
+        <input id="avatar-input" type="file" accept="image/*" class="hidden" />
         <button id="btn-toggle-anon" class="w-full flex items-center gap-2.5 p-2 rounded-xl surface-elevated border border-theme text-left active:scale-[0.99] transition" title="Tippen: Anonym / Account-Name wechseln">
-          <span id="anon-status-dot" class="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0">?</span>
+          <span id="anon-status-dot" class="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0 overflow-hidden">?</span>
           <div class="min-w-0 flex-1">
             <div id="current-identity-label" class="text-sm font-bold truncate">Lädt...</div>
             <div id="identity-mode-sub" class="text-[11px] text-muted">Tippen zum Wechseln</div>
           </div>
         </button>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button id="btn-upload-avatar" class="py-1.5 rounded-xl surface-elevated border border-theme text-xs font-bold active:scale-95 transition">📷 Profilbild</button>
+          <label class="py-1.5 px-2 rounded-xl surface-elevated border border-theme text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition" title="Eigene Wunschfarbe wählen">
+            <span>🎨 Farbe</span>
+            <input id="profile-color-input" type="color" value="#6366f1" class="w-4 h-4 rounded cursor-pointer bg-transparent border-0 p-0" />
+          </label>
+        </div>
         <div class="grid grid-cols-3 gap-1.5">
-          <button id="btn-rename-user" class="py-2 rounded-xl surface-elevated border border-theme text-xs font-bold active:scale-95 transition">✏️ Name</button>
-          <button id="btn-random-name" class="py-2 rounded-xl surface-elevated border border-theme text-xs font-bold active:scale-95 transition">🎲 Random</button>
-          <button id="btn-logout" class="py-2 rounded-xl surface-elevated border border-theme text-xs font-bold text-red-400 active:scale-95 transition">↪️ Out</button>
+          <button id="btn-rename-user" class="py-1.5 rounded-xl surface-elevated border border-theme text-xs font-bold active:scale-95 transition">✏️ Name</button>
+          <button id="btn-random-name" class="py-1.5 rounded-xl surface-elevated border border-theme text-xs font-bold active:scale-95 transition">🎲 Random</button>
+          <button id="btn-logout" class="py-1.5 rounded-xl surface-elevated border border-theme text-xs font-bold text-red-400 active:scale-95 transition">↪️ Out</button>
         </div>
       </div>
     </aside>
@@ -316,6 +331,65 @@
               <button id="btn-send" type="submit" class="px-5 py-3 rounded-2xl font-bold text-sm btn-accent active:scale-95 transition shadow shrink-0">Senden</button>
             </div>
           </form>
+        </section>
+
+        <!-- 1B. DIRECT MESSAGES (DMs) TAB -->
+        <section id="view-dms" class="tab-view hidden h-full flex flex-col sm:flex-row overflow-hidden">
+          <!-- Mitgliederliste links -->
+          <div class="sm:w-64 border-b sm:border-b-0 sm:border-r border-theme surface-elevated flex flex-col shrink-0 max-h-44 sm:max-h-none">
+            <div class="px-4 py-3 border-b border-theme flex items-center justify-between">
+              <span class="text-xs font-extrabold uppercase tracking-wider text-muted">💌 Direktnachrichten</span>
+              <button id="btn-refresh-dm-members" class="text-xs text-muted hover:text-white" title="Aktualisieren">↻</button>
+            </div>
+            <div id="dm-members-list" class="flex-1 overflow-y-auto p-2 flex sm:flex-col gap-1.5 overflow-x-auto sm:overflow-x-hidden"></div>
+          </div>
+
+          <!-- Privater Chat rechts -->
+          <div class="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+            <div id="dm-chat-header" class="px-4 py-3 surface-card border-b border-theme flex items-center gap-2.5 text-sm font-bold shrink-0">
+              <span class="text-muted">Wähle links eine Person für einen privaten Chat aus</span>
+            </div>
+
+            <div id="dm-messages-container" class="flex-1 overflow-y-auto px-3 sm:px-5 py-4 space-y-3">
+              <div class="text-center text-xs text-muted py-12">Wähle jemanden aus der Liste aus, um privat zu schreiben 💌</div>
+            </div>
+
+            <div id="dm-photo-meta" class="hidden px-4 py-1.5 surface-elevated border-t border-theme flex items-center justify-between text-xs">
+              <span id="dm-photo-meta-text" class="truncate"></span>
+              <button type="button" id="btn-clear-dm-photo" class="text-red-400 font-bold ml-2">✕</button>
+            </div>
+
+            <form id="dm-form" class="hidden surface-card border-t border-theme px-3 sm:px-5 py-3 safe-bottom flex items-center gap-2">
+              <input id="dm-photo-input" type="file" accept="image/*" class="hidden" />
+              <button type="button" id="btn-dm-photo" class="px-3 py-3 rounded-2xl surface-elevated border border-theme text-sm active:scale-95 transition shrink-0" title="Foto senden">📷</button>
+              <input id="dm-input" type="text" autocomplete="off" maxlength="1000" placeholder="Private Nachricht schreiben..." class="input-field flex-1 rounded-2xl px-4 py-3 text-[15px]" />
+              <button type="submit" class="px-5 py-3 rounded-2xl font-bold text-sm btn-accent active:scale-95 transition shrink-0">Senden</button>
+            </form>
+          </div>
+        </section>
+
+        <!-- 1C. POSTS / BLOG TAB -->
+        <section id="view-posts" class="tab-view hidden h-full overflow-y-auto p-4 sm:p-6">
+          <div class="max-w-3xl mx-auto space-y-5">
+            <!-- Neuen Blog-Post erstellen -->
+            <div class="surface-card border border-theme rounded-2xl p-5 space-y-3">
+              <h2 class="text-base font-extrabold">📝 Neuen Post / Blog schreiben</h2>
+              <input id="post-title-input" type="text" maxlength="120" placeholder="Überschrift (z. B. Meine Meinung zur Mathearbeit...)" class="input-field w-full rounded-xl px-4 py-3 text-sm font-bold" />
+              <textarea id="post-content-input" rows="3" maxlength="3000" placeholder="Schreib deinen Blog-Text hier rein..." class="input-field w-full rounded-xl px-4 py-3 text-sm"></textarea>
+              <div id="post-photo-meta" class="hidden text-xs text-emerald-400 font-semibold flex items-center justify-between surface-elevated rounded-xl px-3 py-2 border border-theme">
+                <span id="post-photo-meta-text"></span>
+                <button type="button" id="btn-clear-post-photo" class="text-red-400 font-bold ml-2">✕</button>
+              </div>
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <input id="post-photo-input" type="file" accept="image/*" class="hidden" />
+                <button type="button" id="btn-post-photo" class="px-3.5 py-2.5 rounded-xl surface-elevated border border-theme text-xs font-bold active:scale-95 transition">📷 Foto hinzufügen</button>
+                <button type="button" id="btn-publish-post" class="px-5 py-2.5 rounded-xl text-sm font-bold btn-accent active:scale-95 transition">Veröffentlichen</button>
+              </div>
+            </div>
+
+            <!-- Feed aller Posts -->
+            <div id="posts-list" class="space-y-4"></div>
+          </div>
         </section>
 
         <!-- 2. KLASSEN-RANKINGS TAB -->
@@ -445,6 +519,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=8"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>

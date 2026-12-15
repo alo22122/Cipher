@@ -532,3 +532,116 @@ ALTER PUBLICATION supabase_realtime ADD TABLE
   public.poll_votes,
   public.confessions,
   public.confession_reactions;
+
+-- ============================================================
+-- 6. UPDATE: PROFILBILDER, DIRECT MESSAGES (DMs) & BLOG-POSTS
+-- ============================================================
+
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS sender_avatar_url TEXT;
+
+DROP FUNCTION IF EXISTS public.get_class_members();
+CREATE OR REPLACE FUNCTION public.get_class_members()
+RETURNS TABLE (
+  id UUID,
+  visible_name TEXT,
+  avatar_color TEXT,
+  avatar_url TEXT,
+  is_anonymous BOOLEAN
+)
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT
+    p.id,
+    CASE WHEN p.is_anonymous THEN p.anon_name ELSE p.real_name END AS visible_name,
+    p.avatar_color,
+    p.avatar_url,
+    p.is_anonymous
+  FROM public.profiles p
+  ORDER BY visible_name ASC;
+$$;
+GRANT EXECUTE ON FUNCTION public.get_class_members() TO authenticated;
+
+-- Direktnachrichten (DMs)
+CREATE TABLE IF NOT EXISTS public.direct_messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  sender_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  recipient_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  sender_name TEXT NOT NULL,
+  sender_color TEXT NOT NULL DEFAULT '#6366f1',
+  sender_avatar_url TEXT,
+  content TEXT NOT NULL DEFAULT '',
+  media_url TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.direct_messages ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "DMs lesen (Absender, Empfänger oder Admin)" ON public.direct_messages
+  FOR SELECT TO authenticated
+  USING (sender_id = auth.uid() OR recipient_id = auth.uid() OR public.is_admin());
+
+CREATE POLICY "DMs senden" ON public.direct_messages
+  FOR INSERT TO authenticated
+  WITH CHECK (sender_id = auth.uid());
+
+CREATE POLICY "Eigene DMs oder Admin löschen" ON public.direct_messages
+  FOR DELETE TO authenticated
+  USING (sender_id = auth.uid() OR public.is_admin());
+
+-- Blog-Posts
+CREATE TABLE IF NOT EXISTS public.posts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  author_name TEXT NOT NULL,
+  author_color TEXT NOT NULL DEFAULT '#6366f1',
+  author_avatar_url TEXT,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL DEFAULT '',
+  image_url TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.post_comments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  post_id UUID NOT NULL REFERENCES public.posts(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  author_name TEXT NOT NULL,
+  author_color TEXT NOT NULL DEFAULT '#6366f1',
+  author_avatar_url TEXT,
+  content TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.post_reactions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  post_id UUID NOT NULL REFERENCES public.posts(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  emoji TEXT NOT NULL CHECK (emoji IN ('❤️', '🔥', '😂', '💀', '👍')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (post_id, user_id, emoji)
+);
+
+ALTER TABLE public.posts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.post_comments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.post_reactions ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Posts lesen" ON public.posts FOR SELECT TO authenticated USING (TRUE);
+CREATE POLICY "Posts erstellen" ON public.posts FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
+CREATE POLICY "Eigene Posts oder Admin löschen" ON public.posts FOR DELETE TO authenticated USING (auth.uid() = user_id OR public.is_admin());
+
+CREATE POLICY "Post-Kommentare lesen" ON public.post_comments FOR SELECT TO authenticated USING (TRUE);
+CREATE POLICY "Post-Kommentare erstellen" ON public.post_comments FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
+CREATE POLICY "Eigene Kommentare oder Admin löschen" ON public.post_comments FOR DELETE TO authenticated USING (auth.uid() = user_id OR public.is_admin());
+
+CREATE POLICY "Post-Reaktionen lesen" ON public.post_reactions FOR SELECT TO authenticated USING (TRUE);
+CREATE POLICY "Post-Reaktionen hinzufügen" ON public.post_reactions FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
+CREATE POLICY "Post-Reaktionen entfernen" ON public.post_reactions FOR DELETE TO authenticated USING (auth.uid() = user_id OR public.is_admin());
+
+ALTER PUBLICATION supabase_realtime ADD TABLE
+  public.direct_messages,
+  public.posts,
+  public.post_comments,
+  public.post_reactions;

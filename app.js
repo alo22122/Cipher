@@ -19,6 +19,11 @@ const SCHOOL_SCHEDULE = [
 
 const CHAT_EMOJIS = ["😂", "💀", "❤️", "🔥", "👍"];
 const CONFESSION_EMOJIS = ["❤️", "😢", "😂", "🤯", "🫂"];
+const POST_EMOJIS = ["❤️", "🔥", "😂", "💀", "👍"];
+const AVATAR_COLORS = [
+  "#6366f1", "#ec4899", "#10b981", "#f59e0b", "#ef4444", "#06b6d4",
+  "#8b5cf6", "#f97316", "#14b8a6", "#e11d48", "#3b82f6", "#84cc16",
+];
 
 const RANDOM_ADJECTIVES = [
   "Schlafender", "Fliegender", "Verwirrter", "Turbo", "Heimlicher",
@@ -56,12 +61,22 @@ let pollVotes = [];
 let confessions = [];
 let confessionReactions = [];
 
+let activeDmPartnerId = null;
+const dmMessagesByPartner = {};
+let pendingDmPhoto = null;
+
+let posts = [];
+let postComments = [];
+let postReactions = [];
+let pendingPostPhoto = null;
+
 const loadedTabs = {
   stickers: false,
   icebreakers: false,
   rankings: false,
   polls: false,
   confessions: false,
+  posts: false,
 };
 
 let settings = {
@@ -200,6 +215,53 @@ function compressPhotoForChat(file) {
           q -= 0.1;
         }
 
+        const kb = Math.round((dataUrl.length * 3) / 4 / 1024);
+        resolve({ dataUrl, kb });
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function pickRandomColor(excludeColor = "") {
+  const pool = AVATAR_COLORS.filter((c) => c.toLowerCase() !== (excludeColor || "").toLowerCase());
+  return pool[Math.floor(Math.random() * pool.length)] || "#6366f1";
+}
+
+function renderAvatarHtml(name, color, avatarUrl, sizeClass = "w-7 h-7 text-[11px]") {
+  if (avatarUrl) {
+    return `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(name)}" class="${sizeClass} rounded-full object-cover shrink-0 border-2" style="border-color:${escapeHtml(color || "#6366f1")}" loading="lazy" />`;
+  }
+  return `<span class="${sizeClass} rounded-full flex items-center justify-center font-bold text-white shrink-0" style="background:${escapeHtml(color || "#6366f1")}">${escapeHtml(getInitials(name))}</span>`;
+}
+
+// Winziges Profilfoto (128x128px Quadrat, ~4-10 KB für minimalen Egress!)
+function compressAvatarForProfile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Profilfoto konnte nicht gelesen werden."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Ungültiges Bildformat."));
+      img.onload = () => {
+        const SIZE = 128;
+        const side = Math.min(img.width, img.height);
+        const sx = (img.width - side) / 2;
+        const sy = (img.height - side) / 2;
+
+        const canvas = document.createElement("canvas");
+        canvas.width = SIZE;
+        canvas.height = SIZE;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, SIZE, SIZE);
+
+        let mime = "image/webp";
+        let dataUrl = canvas.toDataURL(mime, 0.65);
+        if (!dataUrl.startsWith("data:image/webp")) {
+          mime = "image/jpeg";
+          dataUrl = canvas.toDataURL(mime, 0.65);
+        }
         const kb = Math.round((dataUrl.length * 3) / 4 / 1024);
         resolve({ dataUrl, kb });
       };
@@ -405,11 +467,20 @@ function setupAuthUI() {
 // DATEN LADEN (SCHLANKE SPALTEN + LAZY LOADING FÜR MINIMALEN EGRESS)
 // ============================================================
 async function loadProfile() {
-  const { data, error } = await sb
+  let { data, error } = await sb
     .from("profiles")
-    .select("id,real_name,anon_name,avatar_color,is_anonymous,is_admin")
+    .select("id,real_name,anon_name,avatar_color,avatar_url,is_anonymous,is_admin")
     .eq("id", currentUser.id)
     .single();
+  if (error && error.message?.includes("avatar_url")) {
+    const fallback = await sb
+      .from("profiles")
+      .select("id,real_name,anon_name,avatar_color,is_anonymous,is_admin")
+      .eq("id", currentUser.id)
+      .single();
+    data = fallback.data;
+    error = fallback.error;
+  }
   if (error) throw error;
   currentProfile = data;
   renderIdentityButton();
@@ -426,12 +497,24 @@ function renderIdentityButton() {
   const dot = document.getElementById("anon-status-dot");
   const label = document.getElementById("current-identity-label");
   const sub = document.getElementById("identity-mode-sub");
+  const colorInput = document.getElementById("profile-color-input");
   const displayName = getCurrentDisplayName();
+
   dot.style.backgroundColor = currentProfile.avatar_color;
-  dot.textContent = getInitials(displayName);
+  if (currentProfile.avatar_url) {
+    dot.innerHTML = `<img src="${escapeHtml(currentProfile.avatar_url)}" alt="" class="w-full h-full object-cover" />`;
+    dot.style.border = `2px solid ${currentProfile.avatar_color}`;
+  } else {
+    dot.textContent = getInitials(displayName);
+    dot.style.border = "none";
+  }
+
   label.textContent = displayName;
   if (sub) {
     sub.textContent = currentProfile.is_anonymous ? "🎭 Anonym-Modus (tippen)" : "👤 Account-Name (tippen)";
+  }
+  if (colorInput && /^#[0-9a-f]{6}$/i.test(currentProfile.avatar_color || "")) {
+    colorInput.value = currentProfile.avatar_color;
   }
 }
 
@@ -488,7 +571,7 @@ async function loadClassMembers() {
   classMembers = data || [];
   const select = document.getElementById("whisper-select");
   const currentVal = select.value;
-  select.innerHTML = `<option value="">An alle (öffentlich)</option>`;
+  select.innerHTML = `<option value="">An alle</option>`;
   classMembers
     .filter((m) => m.id !== currentUser.id)
     .forEach((m) => {
@@ -498,16 +581,27 @@ async function loadClassMembers() {
       select.appendChild(opt);
     });
   select.value = currentVal;
+  renderDmMembers();
 }
 
 async function loadMessages() {
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-  const { data: msgData } = await sb
+  let { data: msgData, error } = await sb
     .from("messages")
-    .select("id,user_id,sender_name,sender_color,content,media_url,is_icebreaker,reply_preview_name,reply_preview_text,whisper_to_id,whisper_to_name,created_at")
+    .select("id,user_id,sender_name,sender_color,sender_avatar_url,content,media_url,is_icebreaker,reply_preview_name,reply_preview_text,whisper_to_id,whisper_to_name,created_at")
     .gte("created_at", since)
     .order("created_at", { ascending: false })
     .limit(50);
+
+  if (error && error.message?.includes("sender_avatar_url")) {
+    const fb = await sb
+      .from("messages")
+      .select("id,user_id,sender_name,sender_color,content,media_url,is_icebreaker,reply_preview_name,reply_preview_text,whisper_to_id,whisper_to_name,created_at")
+      .gte("created_at", since)
+      .order("created_at", { ascending: false })
+      .limit(50);
+    msgData = fb.data;
+  }
 
   messages = (msgData || []).reverse();
 
@@ -644,10 +738,8 @@ function renderMessages(scrollToBottom = false) {
       <div class="${cardClasses}">
         <div class="flex items-center justify-between gap-2 mb-1.5">
           <div class="flex items-center gap-2 min-w-0">
-            <span class="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0" style="background:${escapeHtml(m.sender_color)}">
-              ${escapeHtml(getInitials(m.sender_name))}
-            </span>
-            <span class="font-bold text-sm truncate">${escapeHtml(m.sender_name)}</span>
+            ${renderAvatarHtml(m.sender_name, m.sender_color, m.sender_avatar_url, "w-7 h-7 text-[11px]")}
+            <span class="font-bold text-sm truncate" style="color:${escapeHtml(m.sender_color || "inherit")}">${escapeHtml(m.sender_name)}</span>
             ${whisperBadge}
             <span class="text-[11px] text-muted shrink-0">${formatTime(m.created_at)}</span>
           </div>
@@ -836,6 +928,7 @@ async function sendChatMessage({ content = "", mediaUrl = null, isIcebreaker = f
     user_id: currentUser.id,
     sender_name: getCurrentDisplayName(),
     sender_color: currentProfile.avatar_color,
+    sender_avatar_url: currentProfile.avatar_url || null,
     is_anonymous: currentProfile.is_anonymous,
     content,
     media_url: mediaUrl,
@@ -847,7 +940,12 @@ async function sendChatMessage({ content = "", mediaUrl = null, isIcebreaker = f
     whisper_to_name: whisperToName,
   };
 
-  const { error } = await sb.from("messages").insert(payload);
+  let { error } = await sb.from("messages").insert(payload);
+  if (error && error.message?.includes("sender_avatar_url")) {
+    delete payload.sender_avatar_url;
+    const retry = await sb.from("messages").insert(payload);
+    error = retry.error;
+  }
   if (error) {
     alert("Nachricht konnte nicht gesendet werden: " + error.message);
     return;
@@ -877,6 +975,267 @@ window.toggleMessageReaction = async function (messageId, emoji) {
 window.deleteMessage = async function (messageId) {
   if (!confirm("Nachricht wirklich löschen?")) return;
   await sb.from("messages").delete().eq("id", messageId);
+};
+
+// ============================================================
+// DIRECT MESSAGES (DMs) - PRIVATER 1-ZU-1 CHAT
+// ============================================================
+function renderDmMembers() {
+  const list = document.getElementById("dm-members-list");
+  if (!list || !currentUser) return;
+  const others = classMembers.filter((m) => m.id !== currentUser.id);
+  if (others.length === 0) {
+    list.innerHTML = `<div class="text-xs text-muted p-2">Noch keine anderen Mitglieder gefunden.</div>`;
+    return;
+  }
+
+  list.innerHTML = others
+    .map((m) => {
+      const isActive = activeDmPartnerId === m.id;
+      return `
+        <button type="button" onclick="openDmConversation('${m.id}')" class="flex items-center gap-2.5 px-3 py-2 rounded-xl text-left shrink-0 sm:w-full transition ${
+          isActive ? "btn-accent shadow" : "surface-card border border-theme hover:opacity-90"
+        }">
+          ${renderAvatarHtml(m.visible_name, m.avatar_color, m.avatar_url, "w-7 h-7 text-[11px]")}
+          <span class="text-xs font-bold truncate">${escapeHtml(m.visible_name)}</span>
+        </button>`;
+    })
+    .join("");
+}
+
+window.openDmConversation = async function (partnerId) {
+  activeDmPartnerId = partnerId;
+  document.getElementById("dm-unread-badge")?.classList.add("hidden");
+  renderDmMembers();
+
+  const partner = classMembers.find((m) => m.id === partnerId);
+  const header = document.getElementById("dm-chat-header");
+  if (partner) {
+    header.innerHTML = `
+      ${renderAvatarHtml(partner.visible_name, partner.avatar_color, partner.avatar_url, "w-8 h-8 text-xs")}
+      <div class="min-w-0">
+        <div class="font-bold text-sm truncate">${escapeHtml(partner.visible_name)}</div>
+        <div class="text-[11px] text-muted">💌 Privater DM-Chat</div>
+      </div>`;
+  }
+  document.getElementById("dm-form").classList.remove("hidden");
+
+  // Lazy-load pro Chat-Partner (minimaler Egress!)
+  if (!dmMessagesByPartner[partnerId]) {
+    const { data, error } = await sb
+      .from("direct_messages")
+      .select("id,sender_id,recipient_id,sender_name,sender_color,sender_avatar_url,content,media_url,created_at")
+      .or(`and(sender_id.eq.${currentUser.id},recipient_id.eq.${partnerId}),and(sender_id.eq.${partnerId},recipient_id.eq.${currentUser.id})`)
+      .order("created_at", { ascending: false })
+      .limit(50);
+
+    if (error) {
+      document.getElementById("dm-messages-container").innerHTML =
+        `<div class="text-center text-xs text-red-400 py-8">Tabelle direct_messages fehlt noch – führe das kurze SQL-Update in Supabase aus!</div>`;
+      return;
+    }
+    dmMessagesByPartner[partnerId] = (data || []).reverse();
+  }
+  renderDmMessages(true);
+};
+
+function renderDmMessages(scrollToBottom = false) {
+  const container = document.getElementById("dm-messages-container");
+  if (!activeDmPartnerId) return;
+  const list = dmMessagesByPartner[activeDmPartnerId] || [];
+
+  if (list.length === 0) {
+    container.innerHTML = `<div class="text-center text-xs text-muted py-12">Noch keine Nachrichten. Schreib die erste DM! 👋</div>`;
+    return;
+  }
+
+  container.innerHTML = list
+    .map((m) => {
+      const isOwn = m.sender_id === currentUser.id;
+      const mediaHtml = m.media_url
+        ? `<img src="${escapeHtml(m.media_url)}" alt="Foto" onclick="openPhotoLightbox(this.src)" class="mt-2 max-h-60 rounded-xl object-contain bg-black/20 cursor-pointer" loading="lazy" />`
+        : "";
+      const delBtn = isOwn || currentProfile?.is_admin
+        ? `<button onclick="deleteDmMessage('${m.id}')" class="text-[11px] text-muted hover:text-red-400">🗑️</button>`
+        : "";
+
+      return `
+        <div class="msg-card p-3 max-w-[85%] sm:max-w-lg ${isOwn ? "ml-auto msg-own" : "mr-auto"}">
+          <div class="flex items-center justify-between gap-2 mb-1">
+            <div class="flex items-center gap-2 min-w-0">
+              ${renderAvatarHtml(m.sender_name, m.sender_color, m.sender_avatar_url, "w-6 h-6 text-[10px]")}
+              <span class="font-bold text-xs truncate" style="color:${escapeHtml(m.sender_color || "inherit")}">${escapeHtml(m.sender_name)}</span>
+              <span class="text-[10px] text-muted shrink-0">${formatTime(m.created_at)}</span>
+            </div>
+            ${delBtn}
+          </div>
+          ${m.content ? `<div class="text-[15px] leading-snug whitespace-pre-wrap break-words">${escapeHtml(m.content)}</div>` : ""}
+          ${mediaHtml}
+        </div>`;
+    })
+    .join("");
+
+  if (scrollToBottom) container.scrollTop = container.scrollHeight;
+}
+
+window.deleteDmMessage = async function (dmId) {
+  if (!confirm("DM wirklich löschen?")) return;
+  await sb.from("direct_messages").delete().eq("id", dmId);
+};
+
+// ============================================================
+// POSTS / BLOG TAB (FOTOS, KOMMENTARE & REAKTIONEN)
+// ============================================================
+async function ensurePostsLoaded() {
+  if (loadedTabs.posts) return;
+  const { data: postData, error } = await sb
+    .from("posts")
+    .select("id,user_id,author_name,author_color,author_avatar_url,title,content,image_url,created_at")
+    .order("created_at", { ascending: false })
+    .limit(30);
+
+  if (error) {
+    document.getElementById("posts-list").innerHTML =
+      `<div class="text-xs text-red-400 p-4 surface-card rounded-2xl border border-theme">Tabelle posts fehlt noch – führe das kurze SQL-Update in Supabase aus!</div>`;
+    return;
+  }
+
+  posts = postData || [];
+  if (posts.length > 0) {
+    const ids = posts.map((p) => p.id);
+    const [cRes, rRes] = await Promise.all([
+      sb.from("post_comments").select("id,post_id,user_id,author_name,author_color,author_avatar_url,content,created_at").in("post_id", ids).order("created_at", { ascending: true }),
+      sb.from("post_reactions").select("id,post_id,user_id,emoji").in("post_id", ids),
+    ]);
+    postComments = cRes.data || [];
+    postReactions = rRes.data || [];
+  } else {
+    postComments = [];
+    postReactions = [];
+  }
+  loadedTabs.posts = true;
+  renderPosts();
+}
+
+function renderPosts() {
+  const list = document.getElementById("posts-list");
+  if (!list) return;
+  if (posts.length === 0) {
+    list.innerHTML = `<div class="text-sm text-muted text-center py-8">Noch keine Blog-Posts vorhanden. Schreib den ersten Post! ✍️</div>`;
+    return;
+  }
+
+  list.innerHTML = posts
+    .map((p) => {
+      const pReacts = postReactions.filter((r) => r.post_id === p.id);
+      const pComments = postComments.filter((c) => c.post_id === p.id);
+      const canDel = currentProfile?.is_admin || p.user_id === currentUser.id;
+
+      const reactHtml = POST_EMOJIS.map((emoji) => {
+        const subset = pReacts.filter((r) => r.emoji === emoji);
+        const mine = subset.some((r) => r.user_id === currentUser.id);
+        return `<button onclick="togglePostReaction('${p.id}', '${emoji}')" class="reaction-pill ${
+          mine ? "reacted" : ""
+        } text-xs px-2.5 py-1 rounded-full">
+          ${emoji}${subset.length ? ` <span class="font-bold">${subset.length}</span>` : ""}
+        </button>`;
+      }).join("");
+
+      const imgHtml = p.image_url
+        ? `<img src="${escapeHtml(p.image_url)}" alt="Post Foto" onclick="openPhotoLightbox(this.src)" class="w-full max-h-96 object-contain rounded-xl bg-black/20 cursor-pointer" loading="lazy" />`
+        : "";
+
+      const commentsHtml = pComments
+        .map((c) => {
+          const cDel = currentProfile?.is_admin || c.user_id === currentUser.id
+            ? `<button onclick="deletePostComment('${c.id}')" class="text-[10px] text-muted hover:text-red-400">🗑️</button>`
+            : "";
+          return `
+            <div class="surface-elevated rounded-xl px-3 py-2 flex items-start gap-2 text-xs">
+              ${renderAvatarHtml(c.author_name, c.author_color, c.author_avatar_url, "w-6 h-6 text-[10px]")}
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-bold truncate" style="color:${escapeHtml(c.author_color || "inherit")}">${escapeHtml(c.author_name)}</span>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <span class="text-[10px] text-muted">${formatTime(c.created_at)}</span>
+                    ${cDel}
+                  </div>
+                </div>
+                <p class="mt-0.5 whitespace-pre-wrap break-words text-[13px]">${escapeHtml(c.content)}</p>
+              </div>
+            </div>`;
+        })
+        .join("");
+
+      return `
+        <article class="surface-card border border-theme rounded-2xl p-5 space-y-3.5">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              ${renderAvatarHtml(p.author_name, p.author_color, p.author_avatar_url, "w-9 h-9 text-xs")}
+              <div class="min-w-0">
+                <div class="font-bold text-sm truncate" style="color:${escapeHtml(p.author_color || "inherit")}">${escapeHtml(p.author_name)}</div>
+                <div class="text-[11px] text-muted">${new Date(p.created_at).toLocaleString("de-DE")}</div>
+              </div>
+            </div>
+            ${canDel ? `<button onclick="deletePost('${p.id}')" class="text-xs text-red-400 hover:underline shrink-0">🗑️ Löschen</button>` : ""}
+          </div>
+
+          <div class="space-y-2">
+            <h3 class="text-lg font-extrabold leading-snug">${escapeHtml(p.title)}</h3>
+            ${p.content ? `<p class="text-[15px] leading-relaxed whitespace-pre-wrap break-words">${escapeHtml(p.content)}</p>` : ""}
+            ${imgHtml}
+          </div>
+
+          <div class="flex items-center flex-wrap gap-1.5 pt-1">${reactHtml}</div>
+
+          <!-- Kommentare -->
+          <div class="border-t border-theme pt-3 space-y-2">
+            <div class="text-xs font-bold text-muted">💬 Kommentare (${pComments.length})</div>
+            <div class="space-y-1.5">${commentsHtml}</div>
+            <div class="flex gap-2 pt-1">
+              <input id="comment-input-${p.id}" type="text" maxlength="500" placeholder="Kommentar schreiben..." class="input-field flex-1 rounded-xl px-3.5 py-2 text-xs" />
+              <button onclick="submitPostComment('${p.id}')" class="px-3.5 py-2 rounded-xl text-xs font-bold btn-accent shrink-0">Senden</button>
+            </div>
+          </div>
+        </article>`;
+    })
+    .join("");
+}
+
+window.togglePostReaction = async function (postId, emoji) {
+  const existing = postReactions.find(
+    (r) => r.post_id === postId && r.user_id === currentUser.id && r.emoji === emoji
+  );
+  if (existing) {
+    await sb.from("post_reactions").delete().eq("id", existing.id);
+  } else {
+    await sb.from("post_reactions").insert({ post_id: postId, user_id: currentUser.id, emoji });
+  }
+};
+
+window.submitPostComment = async function (postId) {
+  const input = document.getElementById(`comment-input-${postId}`);
+  const content = input?.value.trim();
+  if (!content) return;
+  input.value = "";
+  const { error } = await sb.from("post_comments").insert({
+    post_id: postId,
+    user_id: currentUser.id,
+    author_name: getCurrentDisplayName(),
+    author_color: currentProfile.avatar_color,
+    author_avatar_url: currentProfile.avatar_url || null,
+    content,
+  });
+  if (error) alert("Kommentar konnte nicht gesendet werden: " + error.message);
+};
+
+window.deletePost = async function (postId) {
+  if (!confirm("Diesen Post wirklich löschen?")) return;
+  await sb.from("posts").delete().eq("id", postId);
+};
+
+window.deletePostComment = async function (commentId) {
+  await sb.from("post_comments").delete().eq("id", commentId);
 };
 
 // ============================================================
@@ -1390,6 +1749,64 @@ function setupRealtime() {
       confessionReactions = confessionReactions.filter((r) => r.id !== p.old.id);
       renderConfessions();
     })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "direct_messages" }, (p) => {
+      const dm = p.new;
+      if (dm.sender_id !== currentUser.id && dm.recipient_id !== currentUser.id) return;
+      const partnerId = dm.sender_id === currentUser.id ? dm.recipient_id : dm.sender_id;
+      if (dmMessagesByPartner[partnerId] && !dmMessagesByPartner[partnerId].some((x) => x.id === dm.id)) {
+        dmMessagesByPartner[partnerId].push(dm);
+        if (activeDmPartnerId === partnerId) renderDmMessages(true);
+      }
+      if (dm.sender_id !== currentUser.id) {
+        playNotificationSound();
+        const dmViewHidden = document.getElementById("view-dms")?.classList.contains("hidden");
+        if (dmViewHidden || activeDmPartnerId !== partnerId) {
+          document.getElementById("dm-unread-badge")?.classList.remove("hidden");
+        }
+      }
+    })
+    .on("postgres_changes", { event: "DELETE", schema: "public", table: "direct_messages" }, (p) => {
+      Object.keys(dmMessagesByPartner).forEach((pid) => {
+        dmMessagesByPartner[pid] = dmMessagesByPartner[pid].filter((x) => x.id !== p.old.id);
+      });
+      if (activeDmPartnerId) renderDmMessages(false);
+    })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "posts" }, (p) => {
+      if (!loadedTabs.posts) return;
+      if (!posts.some((x) => x.id === p.new.id)) {
+        posts.unshift(p.new);
+        renderPosts();
+      }
+    })
+    .on("postgres_changes", { event: "DELETE", schema: "public", table: "posts" }, (p) => {
+      if (!loadedTabs.posts) return;
+      posts = posts.filter((x) => x.id !== p.old.id);
+      renderPosts();
+    })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "post_comments" }, (p) => {
+      if (!loadedTabs.posts) return;
+      if (!postComments.some((x) => x.id === p.new.id)) {
+        postComments.push(p.new);
+        renderPosts();
+      }
+    })
+    .on("postgres_changes", { event: "DELETE", schema: "public", table: "post_comments" }, (p) => {
+      if (!loadedTabs.posts) return;
+      postComments = postComments.filter((x) => x.id !== p.old.id);
+      renderPosts();
+    })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "post_reactions" }, (p) => {
+      if (!loadedTabs.posts) return;
+      if (!postReactions.some((x) => x.id === p.new.id)) {
+        postReactions.push(p.new);
+        renderPosts();
+      }
+    })
+    .on("postgres_changes", { event: "DELETE", schema: "public", table: "post_reactions" }, (p) => {
+      if (!loadedTabs.posts) return;
+      postReactions = postReactions.filter((x) => x.id !== p.old.id);
+      renderPosts();
+    })
     .subscribe();
 }
 
@@ -1426,6 +1843,11 @@ function bindAppListeners() {
       document.getElementById(`view-${target}`).classList.remove("hidden");
       setSidebarOpen(false);
 
+      if (target === "dms") {
+        document.getElementById("dm-unread-badge")?.classList.add("hidden");
+        await loadClassMembers();
+      }
+      if (target === "posts") await ensurePostsLoaded();
       if (target === "rankings") await ensureRankingsLoaded();
       if (target === "polls") await ensurePollsLoaded();
       if (target === "confessions") await ensureConfessionsLoaded();
@@ -1453,15 +1875,18 @@ function bindAppListeners() {
     }
   });
 
+  // Bei Namensänderung automatisch auch die Farbe wechseln!
   async function applyNewDisplayName(newName) {
     const cleaned = newName.trim().slice(0, 28);
     if (cleaned.length < 2) return alert("Der Name muss mindestens 2 Zeichen lang sein.");
+    const nextColor = pickRandomColor(currentProfile.avatar_color);
     const { error } = await sb
       .from("profiles")
-      .update({ anon_name: cleaned, is_anonymous: true })
+      .update({ anon_name: cleaned, avatar_color: nextColor, is_anonymous: true })
       .eq("id", currentUser.id);
     if (error) return alert("Name konnte nicht geändert werden: " + error.message);
     currentProfile.anon_name = cleaned;
+    currentProfile.avatar_color = nextColor;
     currentProfile.is_anonymous = true;
     renderIdentityButton();
     if (presenceChannel) {
@@ -1477,6 +1902,143 @@ function bindAppListeners() {
 
   document.getElementById("btn-random-name").addEventListener("click", async () => {
     await applyNewDisplayName(generateRandomName());
+  });
+
+  // Eigene Wunschfarbe frei wählen
+  document.getElementById("profile-color-input")?.addEventListener("change", async (e) => {
+    const chosenColor = e.target.value;
+    const { error } = await sb.from("profiles").update({ avatar_color: chosenColor }).eq("id", currentUser.id);
+    if (error) return alert("Farbe konnte nicht gespeichert werden: " + error.message);
+    currentProfile.avatar_color = chosenColor;
+    renderIdentityButton();
+  });
+
+  // Profilfoto hochladen / aufnehmen (128x128px, ~5-10 KB!)
+  const avatarInput = document.getElementById("avatar-input");
+  document.getElementById("btn-upload-avatar")?.addEventListener("click", () => avatarInput.click());
+  avatarInput?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const { dataUrl, kb } = await compressAvatarForProfile(file);
+      const { error } = await sb.from("profiles").update({ avatar_url: dataUrl }).eq("id", currentUser.id);
+      if (error) {
+        if (error.message?.includes("avatar_url")) {
+          throw new Error("Bitte führe zuerst das kurze SQL-Update in Supabase aus (Spalte avatar_url fehlt noch).");
+        }
+        throw error;
+      }
+      currentProfile.avatar_url = dataUrl;
+      renderIdentityButton();
+      alert(`✅ Profilbild gespeichert (nur ${kb} KB ⚡)!`);
+    } catch (err) {
+      alert(err.message || "Profilbild konnte nicht gespeichert werden.");
+    } finally {
+      avatarInput.value = "";
+    }
+  });
+
+  // DM Controls
+  document.getElementById("btn-refresh-dm-members")?.addEventListener("click", loadClassMembers);
+
+  const dmPhotoInput = document.getElementById("dm-photo-input");
+  document.getElementById("btn-dm-photo")?.addEventListener("click", () => dmPhotoInput.click());
+  dmPhotoInput?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const meta = document.getElementById("dm-photo-meta");
+    const metaText = document.getElementById("dm-photo-meta-text");
+    meta.classList.remove("hidden");
+    metaText.textContent = "⏳ Foto wird komprimiert...";
+    try {
+      const { dataUrl, kb } = await compressPhotoForChat(file);
+      pendingDmPhoto = dataUrl;
+      metaText.textContent = `📷 DM-Foto bereit (${kb} KB ⚡)`;
+    } catch (err) {
+      pendingDmPhoto = null;
+      meta.classList.add("hidden");
+      alert(err.message);
+    }
+  });
+  document.getElementById("btn-clear-dm-photo")?.addEventListener("click", () => {
+    pendingDmPhoto = null;
+    if (dmPhotoInput) dmPhotoInput.value = "";
+    document.getElementById("dm-photo-meta")?.classList.add("hidden");
+  });
+
+  document.getElementById("dm-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!activeDmPartnerId) return;
+    const dmInput = document.getElementById("dm-input");
+    const content = dmInput.value.trim();
+    if (!content && !pendingDmPhoto) return;
+    const photoToSend = pendingDmPhoto;
+    dmInput.value = "";
+    pendingDmPhoto = null;
+    if (dmPhotoInput) dmPhotoInput.value = "";
+    document.getElementById("dm-photo-meta")?.classList.add("hidden");
+
+    const { error } = await sb.from("direct_messages").insert({
+      sender_id: currentUser.id,
+      recipient_id: activeDmPartnerId,
+      sender_name: getCurrentDisplayName(),
+      sender_color: currentProfile.avatar_color,
+      sender_avatar_url: currentProfile.avatar_url || null,
+      content,
+      media_url: photoToSend,
+    });
+    if (error) alert("DM konnte nicht gesendet werden: " + error.message);
+  });
+
+  // Blog-Post Controls
+  const postPhotoInput = document.getElementById("post-photo-input");
+  document.getElementById("btn-post-photo")?.addEventListener("click", () => postPhotoInput.click());
+  postPhotoInput?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const meta = document.getElementById("post-photo-meta");
+    const metaText = document.getElementById("post-photo-meta-text");
+    meta.classList.remove("hidden");
+    metaText.textContent = "⏳ Post-Foto wird für minimalen Egress komprimiert...";
+    try {
+      const { dataUrl, kb } = await compressPhotoForChat(file);
+      pendingPostPhoto = dataUrl;
+      metaText.textContent = `📷 Foto bereit (${kb} KB ⚡)`;
+    } catch (err) {
+      pendingPostPhoto = null;
+      meta.classList.add("hidden");
+      alert(err.message);
+    }
+  });
+  document.getElementById("btn-clear-post-photo")?.addEventListener("click", () => {
+    pendingPostPhoto = null;
+    if (postPhotoInput) postPhotoInput.value = "";
+    document.getElementById("post-photo-meta")?.classList.add("hidden");
+  });
+
+  document.getElementById("btn-publish-post")?.addEventListener("click", async () => {
+    const titleEl = document.getElementById("post-title-input");
+    const contentEl = document.getElementById("post-content-input");
+    const title = titleEl.value.trim();
+    const content = contentEl.value.trim();
+    if (!title) return alert("Bitte gib eine Überschrift für deinen Post ein.");
+
+    const { error } = await sb.from("posts").insert({
+      user_id: currentUser.id,
+      author_name: getCurrentDisplayName(),
+      author_color: currentProfile.avatar_color,
+      author_avatar_url: currentProfile.avatar_url || null,
+      title,
+      content,
+      image_url: pendingPostPhoto,
+    });
+    if (error) return alert("Post konnte nicht veröffentlicht werden: " + error.message);
+
+    titleEl.value = "";
+    contentEl.value = "";
+    pendingPostPhoto = null;
+    if (postPhotoInput) postPhotoInput.value = "";
+    document.getElementById("post-photo-meta")?.classList.add("hidden");
   });
 
   document.querySelectorAll(".theme-btn").forEach((btn) => {
