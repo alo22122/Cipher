@@ -384,6 +384,13 @@ function formatDiff(diffMs) {
     : `${mins}m ${String(secs).padStart(2, "0")}s`;
 }
 
+let liveUntisTimetable = null;
+let liveUntisSyncedAt = null;
+
+function getActiveTimetable() {
+  return liveUntisTimetable || TIMETABLE_09B;
+}
+
 function updateBreakCountdown() {
   const el = document.getElementById("break-countdown");
   const curEl = document.getElementById("current-lesson-label");
@@ -391,9 +398,9 @@ function updateBreakCountdown() {
 
   const now = new Date();
   const day = now.getDay();
-  const todayPlan = TIMETABLE_09B[day];
+  const todayPlan = getActiveTimetable()[day];
 
-  if (!todayPlan) {
+  if (!todayPlan || !todayPlan.blocks || todayPlan.blocks.length === 0) {
     if (curEl) curEl.textContent = "Kein Unterricht heute";
     el.textContent = "🎉 Wochenende!";
     return;
@@ -404,7 +411,7 @@ function updateBreakCountdown() {
   const lastEnd = parseTimeToday(now, blocks[blocks.length - 1].end);
 
   if (now < firstStart) {
-    if (curEl) curEl.textContent = `Gleich: ${blocks[0].subject} (${blocks[0].room})`;
+    if (curEl) curEl.textContent = `Gleich: ${blocks[0].subject} (${blocks[0].room || ""})`;
     el.textContent = `⏱️ Start in ${formatDiff(firstStart - now)}`;
     return;
   }
@@ -427,10 +434,9 @@ function updateBreakCountdown() {
           ? `⏱️ ${next.subject} in ${formatDiff(end - now)}`
           : `⏱️ Ende in ${formatDiff(end - now)}`;
       } else {
-        if (curEl) curEl.textContent = `📖 ${b.subject} (${b.room || b.teacher || ""})`;
-        const nextLabel = next
-          ? (next.type === "break" ? next.subject : next.subject)
-          : "Schulschluss 🎉";
+        const tag = b.code === "cancelled" ? "❌ ENTFALL: " : b.code === "irregular" ? "⚠️ " : "📖 ";
+        if (curEl) curEl.textContent = `${tag}${b.subject} (${b.room || b.teacher || ""})`;
+        const nextLabel = next ? next.subject : "Schulschluss 🎉";
         el.textContent = `⏱️ ${nextLabel} in ${formatDiff(end - now)}`;
       }
       return;
@@ -440,16 +446,25 @@ function updateBreakCountdown() {
 
 function renderTimetableModal() {
   const grid = document.getElementById("timetable-grid");
+  const statusEl = document.getElementById("untis-sync-status");
   if (!grid) return;
+
+  if (statusEl) {
+    statusEl.textContent = liveUntisSyncedAt
+      ? `🟢 Live von WebUntis synchronisiert: ${new Date(liveUntisSyncedAt).toLocaleString("de-DE")}`
+      : "Pausen: 09:35–09:55 • 11:30–11:50 • Mittag (Mo/Mi/Do): 12:35–13:40";
+  }
+
+  const plan = getActiveTimetable();
   const today = new Date().getDay();
 
   grid.innerHTML = `
     <div class="grid grid-cols-1 sm:grid-cols-5 gap-3">
       ${[1, 2, 3, 4, 5]
         .map((dayNum) => {
-          const d = TIMETABLE_09B[dayNum];
+          const d = plan[dayNum] || { dayName: "", blocks: [] };
           const isToday = dayNum === today;
-          const endTime = d.blocks[d.blocks.length - 1].end;
+          const endTime = d.blocks.length ? d.blocks[d.blocks.length - 1].end : "--:--";
           return `
             <div class="surface-elevated rounded-2xl p-3 border ${isToday ? "border-indigo-400 ring-1 ring-indigo-400/40" : "border-theme"} space-y-2">
               <div class="flex items-center justify-between pb-1.5 border-b border-theme">
@@ -458,20 +473,30 @@ function renderTimetableModal() {
               </div>
               <div class="space-y-1.5">
                 ${d.blocks
-                  .map((b) =>
-                    b.type === "break"
-                      ? `<div class="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-400 font-semibold flex justify-between">
-                           <span>☕ ${escapeHtml(b.subject)}</span>
-                           <span class="font-mono">${b.start}–${b.end}</span>
-                         </div>`
-                      : `<div class="surface-card border border-theme rounded-xl px-2.5 py-2 text-xs">
-                           <div class="flex justify-between items-center gap-1">
-                             <span class="font-extrabold truncate">${escapeHtml(b.subject)}</span>
-                             <span class="text-[10px] font-mono text-muted shrink-0">${b.start}–${b.end}</span>
-                           </div>
-                           <div class="text-[11px] text-muted truncate mt-0.5">${escapeHtml(b.teacher || "")}${b.room ? ` • ${escapeHtml(b.room)}` : ""}</div>
-                         </div>`
-                  )
+                  .map((b) => {
+                    if (b.type === "break") {
+                      return `<div class="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-400 font-semibold flex justify-between">
+                        <span>☕ ${escapeHtml(b.subject)}</span>
+                        <span class="font-mono">${b.start}–${b.end}</span>
+                      </div>`;
+                    }
+                    const isCancelled = b.code === "cancelled";
+                    const isIrregular = b.code === "irregular";
+                    const extraCls = isCancelled
+                      ? "border-red-500/50 bg-red-500/15 opacity-75"
+                      : isIrregular
+                      ? "border-amber-500/60 bg-amber-500/15"
+                      : "surface-card border-theme";
+                    return `<div class="border rounded-xl px-2.5 py-2 text-xs ${extraCls}">
+                      <div class="flex justify-between items-center gap-1">
+                        <span class="font-extrabold truncate ${isCancelled ? "line-through text-red-300" : isIrregular ? "text-amber-300" : ""}">${escapeHtml(b.subject)}</span>
+                        <span class="text-[10px] font-mono text-muted shrink-0">${b.start}–${b.end}</span>
+                      </div>
+                      <div class="text-[11px] text-muted truncate mt-0.5">${escapeHtml(b.teacher || "")}${b.room ? ` • ${escapeHtml(b.room)}` : ""}</div>
+                      ${isCancelled ? `<div class="text-[10px] text-red-400 font-bold mt-0.5">❌ Entfall</div>` : ""}
+                      ${b.info ? `<div class="text-[10px] text-amber-300 mt-0.5">${escapeHtml(b.info)}</div>` : ""}
+                    </div>`;
+                  })
                   .join("")}
               </div>
             </div>`;
@@ -663,6 +688,17 @@ function applySettingRow(row) {
   if (row.key === "chat_frozen") settings.chat_frozen = row.value === "true";
   if (row.key === "slow_mode_seconds") settings.slow_mode_seconds = parseInt(row.value, 10) || 0;
   if (row.key === "giphy_api_key") settings.giphy_api_key = row.value || "";
+  if (row.key === "untis_timetable_cache") {
+    try {
+      const parsed = JSON.parse(row.value);
+      if (parsed && parsed.timetable) {
+        liveUntisTimetable = parsed.timetable;
+        liveUntisSyncedAt = parsed.syncedAt || null;
+        updateBreakCountdown();
+        renderTimetableModal();
+      }
+    } catch (_) {}
+  }
 }
 
 function renderSettingsUI() {
@@ -2428,6 +2464,26 @@ function bindAppListeners() {
   });
   ttModal?.addEventListener("click", (e) => {
     if (e.target === ttModal) ttModal.classList.add("hidden");
+  });
+
+  document.getElementById("btn-sync-untis")?.addEventListener("click", async () => {
+    const btn = document.getElementById("btn-sync-untis");
+    const prev = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "⏳ Synct...";
+    try {
+      const { data, error } = await sb.functions.invoke("untis-sync");
+      if (error) throw error;
+      if (data && data.ok === false) throw new Error(data.error || "Untis-Fehler");
+      await loadSettings();
+      renderTimetableModal();
+      alert("✅ Live-Stundenplan von WebUntis aktualisiert!");
+    } catch (err) {
+      alert("Untis-Sync fehlgeschlagen: " + (err.message || err));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = prev;
+    }
   });
 }
 

@@ -526,17 +526,20 @@
   <!-- ==================== 09B STUNDENPLAN MODAL ==================== -->
   <div id="timetable-modal" class="hidden fixed inset-0 z-[8500] bg-black/75 flex items-center justify-center p-3 sm:p-6">
     <div class="surface-card border border-theme rounded-3xl w-full max-w-5xl max-h-[88dvh] flex flex-col overflow-hidden shadow-2xl">
-      <div class="px-5 py-4 border-b border-theme flex items-center justify-between">
+      <div class="px-5 py-4 border-b border-theme flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 class="text-lg font-extrabold">📅 Stundenplan 09B</h2>
-          <p class="text-xs text-muted">Pausen: 09:35–09:55 • 11:30–11:50 • Mittag (Mo/Mi/Do): 12:35–13:40</p>
+          <p id="untis-sync-status" class="text-xs text-muted">Pausen: 09:35–09:55 • 11:30–11:50 • Mittag (Mo/Mi/Do): 12:35–13:40</p>
         </div>
-        <button id="btn-close-timetable" class="w-9 h-9 rounded-xl surface-elevated border border-theme font-bold">✕</button>
+        <div class="flex items-center gap-2">
+          <button id="btn-sync-untis" class="px-3 py-2 rounded-xl btn-accent text-xs font-bold active:scale-95 transition">🔄 Untis Sync</button>
+          <button id="btn-close-timetable" class="w-9 h-9 rounded-xl surface-elevated border border-theme font-bold">✕</button>
+        </div>
       </div>
       <div id="timetable-grid" class="p-4 overflow-auto flex-1"></div>
     </div>
   </div>
 
-  <script src="app.js?v=10"></script>
+  <script src="app.js?v=11"></script>
 </body>
 </html>
