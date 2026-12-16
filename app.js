@@ -136,7 +136,34 @@ let settings = {
   chat_frozen: false,
   slow_mode_seconds: 0,
   giphy_api_key: "OEMdU5zMygxWHgJIRpOmxxJmT5Z85VJA",
+  photos_disabled: false,
+  gifs_disabled: false,
+  banned_users: [],
 };
+
+// Automatischer NSFW- & Jugendschutz-Filter (DE + EN)
+const NSFW_PATTERNS = [
+  /\b(porn|porno|xvideos|xnxx|pornhub|onlyfans|hentai|nsfw|nude|nudes|naked|nackt|nacktfoto|sex|sexy|sext|sexting|fick|ficken|gefickt|bumsen|vögeln|blasen|blowjob|handjob|cum|sperma|wichsen|masturb|penis|schwanz|pimmel|vagina|muschi|fotze|titten|brüste|boobs|tits|pussy|dick|cock|dildo|anal|milf|bdsm|orgasm|horny|geilheit|strip|striptease|erotik|erotic|escort|prostit|nutte|hure|schlampe|bitch|slut|whore|rape|vergewaltig)\w*/i,
+];
+
+function containsNsfw(text) {
+  if (!text) return false;
+  const cleaned = String(text)
+    .toLowerCase()
+    .replace(/[0@]/g, "o")
+    .replace(/[1!|]/g, "i")
+    .replace(/3/g, "e")
+    .replace(/4/g, "a")
+    .replace(/5/g, "s")
+    .replace(/[\._\-\*]+/g, "");
+  return NSFW_PATTERNS.some((rx) => rx.test(text) || rx.test(cleaned));
+}
+
+function isCurrentUserBanned() {
+  if (!currentProfile || currentProfile.is_admin) return false;
+  const name = (currentProfile.real_name || "").toLowerCase();
+  return Array.isArray(settings.banned_users) && settings.banned_users.includes(name);
+}
 
 let activeGifCategory = "trending";
 let gifSearchQuery = "";
@@ -624,10 +651,10 @@ function setupAuthUI() {
 async function loadProfile() {
   let { data, error } = await sb
     .from("profiles")
-    .select("id,real_name,anon_name,avatar_color,avatar_url,is_anonymous,is_admin")
+    .select("id,real_name,anon_name,avatar_color,avatar_url,is_anonymous,is_admin,timeout_until,is_banned")
     .eq("id", currentUser.id)
     .single();
-  if (error && error.message?.includes("avatar_url")) {
+  if (error && (error.message?.includes("avatar_url") || error.message?.includes("timeout_until") || error.message?.includes("is_banned"))) {
     const fallback = await sb
       .from("profiles")
       .select("id,real_name,anon_name,avatar_color,is_anonymous,is_admin")
@@ -640,6 +667,17 @@ async function loadProfile() {
   currentProfile = data;
   renderIdentityButton();
   document.getElementById("tab-btn-admin").classList.toggle("hidden", !currentProfile.is_admin);
+}
+
+function getTimeoutRemainingMin() {
+  if (!currentProfile?.timeout_until) return 0;
+  const diff = new Date(currentProfile.timeout_until).getTime() - Date.now();
+  return diff > 0 ? Math.ceil(diff / 60000) : 0;
+}
+
+function isCurrentUserMuted() {
+  if (!currentProfile || currentProfile.is_admin) return false;
+  return Boolean(currentProfile.is_banned) || getTimeoutRemainingMin() > 0;
 }
 
 function getCurrentDisplayName() {
@@ -688,6 +726,7 @@ function applySettingRow(row) {
   if (row.key === "chat_frozen") settings.chat_frozen = row.value === "true";
   if (row.key === "slow_mode_seconds") settings.slow_mode_seconds = parseInt(row.value, 10) || 0;
   if (row.key === "giphy_api_key") settings.giphy_api_key = row.value || "";
+  if (row.key === "admin_announcement") settings.admin_announcement = row.value || "";
   if (row.key === "untis_timetable_cache") {
     try {
       const parsed = JSON.parse(row.value);
@@ -704,9 +743,35 @@ function applySettingRow(row) {
 function renderSettingsUI() {
   document.getElementById("homework-text").textContent = settings.homework_ticker || "Keine Hausaufgaben eingetragen.";
 
+  // Globale Admin-Durchsage
+  const annBanner = document.getElementById("admin-announcement-banner");
+  if (annBanner) {
+    if (settings.admin_announcement) {
+      annBanner.textContent = `📢 ${settings.admin_announcement}`;
+      annBanner.classList.remove("hidden");
+    } else {
+      annBanner.classList.add("hidden");
+    }
+  }
+  const annInput = document.getElementById("admin-announcement-input");
+  if (annInput && document.activeElement !== annInput) {
+    annInput.value = settings.admin_announcement || "";
+  }
+
+  // Freeze-Button Text dynamisch aktualisieren
+  const freezeBtn = document.getElementById("admin-toggle-freeze");
+  if (freezeBtn) {
+    freezeBtn.textContent = settings.chat_frozen ? "🔓 Chat entsperren (GESPERRT)" : "🔒 Ganzen Chat sperren";
+    freezeBtn.classList.toggle("bg-emerald-600", settings.chat_frozen);
+    freezeBtn.classList.toggle("bg-amber-600", !settings.chat_frozen);
+  }
+
   const banner = document.getElementById("chat-status-banner");
   const parts = [];
-  if (settings.chat_frozen) parts.push("❄️ Der Chat ist aktuell vom Admin stummgeschaltet (Freeze-Modus).");
+  const timeoutMin = getTimeoutRemainingMin();
+  if (currentProfile?.is_banned) parts.push("🚫 Dein Account wurde vom Admin gesperrt.");
+  else if (timeoutMin > 0) parts.push(`⏳ Du bist noch ${timeoutMin} Min. im Timeout und kannst aktuell nichts schreiben.`);
+  if (settings.chat_frozen) parts.push("🔒 Der Chat ist aktuell vom Admin gesperrt.");
   if (settings.slow_mode_seconds > 0) parts.push(`🐢 Slow-Mode aktiv: 1 Nachricht alle ${settings.slow_mode_seconds} Sekunden.`);
 
   if (parts.length > 0) {
@@ -718,10 +783,12 @@ function renderSettingsUI() {
 
   const input = document.getElementById("chat-input");
   const sendBtn = document.getElementById("btn-send");
-  const blocked = settings.chat_frozen && !currentProfile?.is_admin;
+  const blocked = (settings.chat_frozen && !currentProfile?.is_admin) || isCurrentUserMuted();
   input.disabled = blocked;
   sendBtn.disabled = blocked;
-  input.placeholder = blocked ? "Chat ist aktuell eingefroren..." : "Nachricht schreiben...";
+  if (currentProfile?.is_banned) input.placeholder = "Account gesperrt...";
+  else if (timeoutMin > 0) input.placeholder = `Im Timeout (noch ${timeoutMin} Min.)...`;
+  else input.placeholder = blocked ? "Chat ist aktuell gesperrt..." : "Nachricht schreiben...";
 
   const slowSelect = document.getElementById("admin-slowmode-select");
   if (slowSelect) slowSelect.value = String(settings.slow_mode_seconds);
@@ -1597,9 +1664,35 @@ window.adminDeleteConfession = async function (id) {
 // ============================================================
 // ADMIN-PANEL FUNKTIONEN
 // ============================================================
+let adminAuditMode = "chat";
+let adminUsers = [];
+
 async function loadAdminAudit() {
   if (!currentProfile?.is_admin) return;
   const tbody = document.getElementById("admin-audit-body");
+  if (!tbody) return;
+
+  if (adminAuditMode === "confessions") {
+    const { data, error } = await sb.rpc("admin_get_confession_audit");
+    if (error) {
+      tbody.innerHTML = `<tr><td colspan="5" class="py-3 text-red-400">${escapeHtml(error.message)}</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = (data || [])
+      .map(
+        (row) => `
+        <tr>
+          <td class="py-2 pr-3 whitespace-nowrap text-muted">${new Date(row.created_at).toLocaleString("de-DE")}</td>
+          <td class="py-2 pr-3">🤫 Beichtstuhl 🎭</td>
+          <td class="py-2 pr-3 font-semibold text-amber-300">${escapeHtml(row.real_name)}</td>
+          <td class="py-2 pr-3 max-w-xs truncate">${escapeHtml(row.content)}</td>
+          <td class="py-2"><button onclick="adminDeleteConfession('${row.confession_id}')" class="text-red-400 hover:underline">Löschen</button></td>
+        </tr>`
+      )
+      .join("");
+    return;
+  }
+
   const { data, error } = await sb.rpc("admin_get_message_audit");
   if (error) {
     tbody.innerHTML = `<tr><td colspan="5" class="py-3 text-red-400">${escapeHtml(error.message)}</td></tr>`;
@@ -1619,6 +1712,96 @@ async function loadAdminAudit() {
     )
     .join("");
 }
+
+async function loadAdminUsers() {
+  if (!currentProfile?.is_admin) return;
+  const listEl = document.getElementById("admin-users-list");
+  const { data, error } = await sb.rpc("admin_list_users");
+  if (error) {
+    if (listEl) listEl.innerHTML = `<div class="text-xs text-red-400">SQL-Update für User-Verwaltung fehlt noch – führe das kurze SQL-Snippet in Supabase aus.</div>`;
+    return;
+  }
+  adminUsers = data || [];
+  renderAdminUsers();
+}
+
+function renderAdminUsers() {
+  const listEl = document.getElementById("admin-users-list");
+  const bannedBox = document.getElementById("admin-banned-list");
+  if (!listEl) return;
+
+  if (bannedBox) {
+    const bannedUsers = adminUsers.filter((u) => u.is_banned);
+    bannedBox.innerHTML = bannedUsers.length
+      ? bannedUsers
+          .map(
+            (u) => `<button onclick="adminBanUser('${u.id}', false)" class="px-2.5 py-1 rounded-full bg-red-500/20 border border-red-500/40 text-red-300 hover:bg-red-500/30">🚫 ${escapeHtml(u.real_name)} (Entbannen ✕)</button>`
+          )
+          .join("")
+      : `<span class="text-muted">Keine gesperrten Accounts</span>`;
+  }
+
+  if (adminUsers.length === 0) {
+    listEl.innerHTML = `<div class="text-xs text-muted">Keine User gefunden.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = adminUsers
+    .map((u) => {
+      const isSelf = u.id === currentUser.id;
+      const timeoutMs = u.timeout_until ? new Date(u.timeout_until).getTime() - Date.now() : 0;
+      const inTimeout = timeoutMs > 0;
+      const timeoutMins = inTimeout ? Math.ceil(timeoutMs / 60000) : 0;
+
+      const badges = [
+        u.is_admin ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-bold">🛡️ Admin</span>` : "",
+        u.is_banned ? `<span class="px-1.5 py-0.5 rounded bg-red-500/25 text-red-300 text-[10px] font-bold">🚫 Gebannt</span>` : "",
+        inTimeout ? `<span class="px-1.5 py-0.5 rounded bg-orange-500/25 text-orange-300 text-[10px] font-bold">⏳ Timeout (${timeoutMins}m)</span>` : "",
+      ].join(" ");
+
+      const actions = isSelf
+        ? `<span class="text-[11px] text-muted italic">Das bist du</span>`
+        : `<div class="flex flex-wrap items-center gap-1">
+             <button onclick="adminTimeoutUser('${u.id}', 5)" class="px-2 py-1 rounded-lg surface-card border border-theme text-[11px] font-bold hover:border-orange-400">⏳ 5m</button>
+             <button onclick="adminTimeoutUser('${u.id}', 15)" class="px-2 py-1 rounded-lg surface-card border border-theme text-[11px] font-bold hover:border-orange-400">15m</button>
+             <button onclick="adminTimeoutUser('${u.id}', 60)" class="px-2 py-1 rounded-lg surface-card border border-theme text-[11px] font-bold hover:border-orange-400">1h</button>
+             <button onclick="adminTimeoutUser('${u.id}', 1440)" class="px-2 py-1 rounded-lg surface-card border border-theme text-[11px] font-bold hover:border-orange-400">24h</button>
+             ${inTimeout ? `<button onclick="adminTimeoutUser('${u.id}', 0)" class="px-2 py-1 rounded-lg bg-emerald-600/80 text-white text-[11px] font-bold">✅ Frei</button>` : ""}
+             <button onclick="adminBanUser('${u.id}', ${!u.is_banned})" class="px-2 py-1 rounded-lg text-[11px] font-bold ${
+               u.is_banned ? "bg-emerald-600 text-white" : "bg-red-600/80 hover:bg-red-700 text-white"
+             }">${u.is_banned ? "Entbannen" : "🚫 Ban"}</button>
+           </div>`;
+
+      return `
+        <div class="surface-elevated border border-theme rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5">
+          <div class="flex items-center gap-2.5 min-w-0">
+            ${renderAvatarHtml(u.real_name, u.avatar_color, u.avatar_url, "w-8 h-8 text-xs")}
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="font-bold text-xs">${escapeHtml(u.real_name)}</span>
+                ${badges}
+              </div>
+              <div class="text-[11px] text-muted truncate">🎭 ${escapeHtml(u.anon_name)}</div>
+            </div>
+          </div>
+          ${actions}
+        </div>`;
+    })
+    .join("");
+}
+
+window.adminTimeoutUser = async function (userId, minutes) {
+  const { error } = await sb.rpc("admin_set_timeout", { target_user_id: userId, minutes });
+  if (error) return alert("Timeout-Fehler: " + error.message);
+  await loadAdminUsers();
+};
+
+window.adminBanUser = async function (userId, banned) {
+  if (banned && !confirm("Diesen Account wirklich sperren/bannen?")) return;
+  const { error } = await sb.rpc("admin_set_ban", { target_user_id: userId, banned });
+  if (error) return alert("Ban-Fehler: " + error.message);
+  await loadAdminUsers();
+};
 
 let stickerRequests = [];
 
@@ -1973,6 +2156,18 @@ function setupRealtime() {
       postReactions = postReactions.filter((x) => x.id !== p.old.id);
       renderPosts();
     })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "app_settings" }, (p) => {
+      applySettingRow(p.new);
+      renderSettingsUI();
+    })
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "profiles", filter: `id=eq.${currentUser.id}` }, (p) => {
+      if (currentProfile) {
+        currentProfile.timeout_until = p.new.timeout_until;
+        currentProfile.is_banned = p.new.is_banned;
+        currentProfile.is_admin = p.new.is_admin;
+        renderSettingsUI();
+      }
+    })
     .subscribe();
 }
 
@@ -2022,6 +2217,7 @@ function bindAppListeners() {
           ensureStickersLoaded(),
           ensureRankingsLoaded(),
           loadAdminStickerRequests(),
+          loadAdminUsers(),
           loadAdminAudit(),
         ]);
         renderAdminRankings();
@@ -2453,6 +2649,60 @@ function bindAppListeners() {
   });
 
   document.getElementById("admin-refresh-audit").addEventListener("click", loadAdminAudit);
+  document.getElementById("admin-refresh-users")?.addEventListener("click", loadAdminUsers);
+
+  document.getElementById("btn-audit-chat")?.addEventListener("click", () => {
+    adminAuditMode = "chat";
+    document.getElementById("btn-audit-chat").className = "text-xs px-3 py-1.5 rounded-xl btn-accent font-bold";
+    document.getElementById("btn-audit-confessions").className = "text-xs px-3 py-1.5 rounded-xl surface-elevated border border-theme font-semibold";
+    loadAdminAudit();
+  });
+
+  document.getElementById("btn-audit-confessions")?.addEventListener("click", () => {
+    adminAuditMode = "confessions";
+    document.getElementById("btn-audit-confessions").className = "text-xs px-3 py-1.5 rounded-xl btn-accent font-bold";
+    document.getElementById("btn-audit-chat").className = "text-xs px-3 py-1.5 rounded-xl surface-elevated border border-theme font-semibold";
+    loadAdminAudit();
+  });
+
+  document.getElementById("admin-save-class-pw")?.addEventListener("click", async () => {
+    const input = document.getElementById("admin-class-pw-input");
+    const newPw = input.value.trim();
+    if (newPw.length < 3) return alert("Das neue Klassen-Passwort muss mindestens 3 Zeichen lang sein.");
+    const { error } = await sb.rpc("admin_set_class_password", { new_pw: newPw });
+    if (error) return alert("Fehler: " + error.message);
+    input.value = "";
+    alert(`✅ Neues Klassen-Passwort gesetzt: ${newPw}`);
+  });
+
+  document.getElementById("admin-save-announcement")?.addEventListener("click", async () => {
+    const msg = document.getElementById("admin-announcement-input").value.trim();
+    const { error } = await sb.from("app_settings").upsert({
+      key: "admin_announcement",
+      value: msg,
+      updated_at: new Date().toISOString(),
+    });
+    if (error) return alert("Fehler: " + error.message);
+    settings.admin_announcement = msg;
+    renderSettingsUI();
+  });
+
+  document.getElementById("admin-clear-announcement")?.addEventListener("click", async () => {
+    await sb.from("app_settings").upsert({
+      key: "admin_announcement",
+      value: "",
+      updated_at: new Date().toISOString(),
+    });
+    settings.admin_announcement = "";
+    renderSettingsUI();
+  });
+
+  document.getElementById("admin-broadcast-chat")?.addEventListener("click", async () => {
+    const msg = document.getElementById("admin-announcement-input").value.trim();
+    if (!msg) return alert("Bitte gib erst eine Durchsage ein.");
+    await sendChatMessage({ content: `📢 ADMIN-DURCHSAGE: ${msg}`, isIcebreaker: true });
+    alert("✅ Durchsage in den Chat gepostet!");
+  });
 
   const ttModal = document.getElementById("timetable-modal");
   document.getElementById("btn-open-timetable")?.addEventListener("click", () => {

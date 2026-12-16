@@ -645,3 +645,147 @@ ALTER PUBLICATION supabase_realtime ADD TABLE
   public.posts,
   public.post_comments,
   public.post_reactions;
+
+-- ============================================================
+-- 7. UPDATE: SUPER-ADMIN (TIMEOUTS, BANS, DURCHSAGE, PASSWORT)
+-- ============================================================
+
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS timeout_until TIMESTAMPTZ;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS is_banned BOOLEAN NOT NULL DEFAULT FALSE;
+
+INSERT INTO public.app_settings (key, value) VALUES
+  ('admin_announcement', '')
+ON CONFLICT (key) DO NOTHING;
+
+-- Prüft, ob der aktuelle Nutzer gebannt oder im Timeout ist
+CREATE OR REPLACE FUNCTION public.is_user_muted()
+RETURNS BOOLEAN
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT COALESCE(
+    (SELECT is_banned OR (timeout_until IS NOT NULL AND timeout_until > NOW())
+     FROM public.profiles WHERE id = auth.uid()),
+    FALSE
+  );
+$$;
+
+-- RLS für Nachrichten/DMs/Posts mit Timeout- & Ban-Sperre aktualisieren
+DROP POLICY IF EXISTS "Nachrichten senden (Freeze-Check)" ON public.messages;
+CREATE POLICY "Nachrichten senden (Freeze & Timeout Check)" ON public.messages
+  FOR INSERT TO authenticated
+  WITH CHECK (
+    auth.uid() = user_id
+    AND (public.is_admin() OR (NOT public.is_chat_frozen() AND NOT public.is_user_muted()))
+  );
+
+DROP POLICY IF EXISTS "DMs senden" ON public.direct_messages;
+CREATE POLICY "DMs senden" ON public.direct_messages
+  FOR INSERT TO authenticated
+  WITH CHECK (sender_id = auth.uid() AND (public.is_admin() OR NOT public.is_user_muted()));
+
+DROP POLICY IF EXISTS "Posts erstellen" ON public.posts;
+CREATE POLICY "Posts erstellen" ON public.posts
+  FOR INSERT TO authenticated
+  WITH CHECK (auth.uid() = user_id AND (public.is_admin() OR NOT public.is_user_muted()));
+
+DROP POLICY IF EXISTS "Post-Kommentare erstellen" ON public.post_comments;
+CREATE POLICY "Post-Kommentare erstellen" ON public.post_comments
+  FOR INSERT TO authenticated
+  WITH CHECK (auth.uid() = user_id AND (public.is_admin() OR NOT public.is_user_muted()));
+
+DROP POLICY IF EXISTS "Beichten schreiben" ON public.confessions;
+CREATE POLICY "Beichten schreiben" ON public.confessions
+  FOR INSERT TO authenticated
+  WITH CHECK (auth.uid() = user_id AND (public.is_admin() OR NOT public.is_user_muted()));
+
+-- Admin RPC: Alle User anzeigen
+CREATE OR REPLACE FUNCTION public.admin_list_users()
+RETURNS TABLE (
+  id UUID,
+  real_name TEXT,
+  anon_name TEXT,
+  avatar_color TEXT,
+  avatar_url TEXT,
+  is_admin BOOLEAN,
+  is_banned BOOLEAN,
+  timeout_until TIMESTAMPTZ,
+  created_at TIMESTAMPTZ
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Zugriff verweigert: Nur für Admins.';
+  END IF;
+  RETURN QUERY
+  SELECT p.id, p.real_name, p.anon_name, p.avatar_color, p.avatar_url, p.is_admin, p.is_banned, p.timeout_until, p.created_at
+  FROM public.profiles p
+  ORDER BY p.is_admin DESC, p.created_at DESC;
+END;
+$$;
+GRANT EXECUTE ON FUNCTION public.admin_list_users() TO authenticated;
+
+-- Admin RPC: Timeout setzen (minutes > 0) oder aufheben (minutes <= 0)
+CREATE OR REPLACE FUNCTION public.admin_set_timeout(target_user_id UUID, minutes INT)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Zugriff verweigert: Nur für Admins.';
+  END IF;
+  IF target_user_id = auth.uid() THEN
+    RAISE EXCEPTION 'Du kannst dich selbst nicht in den Timeout setzen.';
+  END IF;
+  UPDATE public.profiles
+  SET timeout_until = CASE WHEN minutes > 0 THEN NOW() + (minutes || ' minutes')::INTERVAL ELSE NULL END
+  WHERE id = target_user_id;
+END;
+$$;
+GRANT EXECUTE ON FUNCTION public.admin_set_timeout(UUID, INT) TO authenticated;
+
+-- Admin RPC: User bannen / entbannen
+CREATE OR REPLACE FUNCTION public.admin_set_ban(target_user_id UUID, banned BOOLEAN)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Zugriff verweigert: Nur für Admins.';
+  END IF;
+  IF target_user_id = auth.uid() THEN
+    RAISE EXCEPTION 'Du kannst dich selbst nicht bannen.';
+  END IF;
+  UPDATE public.profiles SET is_banned = banned WHERE id = target_user_id;
+END;
+$$;
+GRANT EXECUTE ON FUNCTION public.admin_set_ban(UUID, BOOLEAN) TO authenticated;
+
+-- Admin RPC: Klassen-Passwort ändern
+CREATE OR REPLACE FUNCTION public.admin_set_class_password(new_pw TEXT)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Zugriff verweigert: Nur für Admins.';
+  END IF;
+  INSERT INTO public.app_settings (key, value, updated_at)
+  VALUES ('class_password', TRIM(new_pw), NOW())
+  ON CONFLICT (key) DO UPDATE SET value = TRIM(new_pw), updated_at = NOW();
+END;
+$$;
+GRANT EXECUTE ON FUNCTION public.admin_set_class_password(TEXT) TO authenticated;
+
+-- Realtime für profiles (damit Timeouts & Bans sofort beim User greifen!)
+ALTER PUBLICATION supabase_realtime ADD TABLE public.profiles;
