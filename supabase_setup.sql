@@ -265,7 +265,7 @@ BEGIN
   IF NOT public.is_admin() THEN
     RAISE EXCEPTION 'Zugriff verweigert: Nur für Admins.';
   END IF;
-  DELETE FROM public.messages;
+  DELETE FROM public.messages WHERE id IS NOT NULL;
 END;
 $$;
 

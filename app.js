@@ -1276,7 +1276,10 @@ window.toggleMessageReaction = async function (messageId, emoji) {
 
 window.deleteMessage = async function (messageId) {
   if (!confirm("Nachricht wirklich löschen?")) return;
-  await sb.from("messages").delete().eq("id", messageId);
+  const { error } = await sb.from("messages").delete().eq("id", messageId);
+  if (error) return alert("Fehler beim Löschen: " + error.message);
+  messages = messages.filter((m) => m.id !== messageId);
+  renderMessages(false);
 };
 
 // ============================================================
@@ -2668,25 +2671,33 @@ function bindAppListeners() {
 
   document.getElementById("admin-toggle-freeze").addEventListener("click", async () => {
     const next = (!settings.chat_frozen).toString();
-    await sb.from("app_settings").upsert({ key: "chat_frozen", value: next, updated_at: new Date().toISOString() });
+    const { error } = await sb.from("app_settings").upsert({ key: "chat_frozen", value: next, updated_at: new Date().toISOString() });
+    if (error) return alert("Fehler: " + error.message);
+    settings.chat_frozen = next === "true";
+    renderSettingsUI();
   });
 
   document.getElementById("admin-toggle-photos")?.addEventListener("click", async () => {
     const next = (!settings.photos_disabled).toString();
-    await sb.from("app_settings").upsert({ key: "photos_disabled", value: next, updated_at: new Date().toISOString() });
+    const { error } = await sb.from("app_settings").upsert({ key: "photos_disabled", value: next, updated_at: new Date().toISOString() });
+    if (error) return alert("Fehler: " + error.message);
     settings.photos_disabled = next === "true";
     renderSettingsUI();
   });
 
   document.getElementById("admin-toggle-gifs")?.addEventListener("click", async () => {
     const next = (!settings.gifs_disabled).toString();
-    await sb.from("app_settings").upsert({ key: "gifs_disabled", value: next, updated_at: new Date().toISOString() });
+    const { error } = await sb.from("app_settings").upsert({ key: "gifs_disabled", value: next, updated_at: new Date().toISOString() });
+    if (error) return alert("Fehler: " + error.message);
     settings.gifs_disabled = next === "true";
     renderSettingsUI();
   });
 
   document.getElementById("admin-slowmode-select").addEventListener("change", async (e) => {
-    await sb.from("app_settings").update({ value: e.target.value }).eq("key", "slow_mode_seconds");
+    const { error } = await sb.from("app_settings").upsert({ key: "slow_mode_seconds", value: e.target.value, updated_at: new Date().toISOString() });
+    if (error) return alert("Fehler: " + error.message);
+    settings.slow_mode_seconds = parseInt(e.target.value, 10) || 0;
+    renderSettingsUI();
   });
 
   document.getElementById("admin-clear-chat").addEventListener("click", async () => {
