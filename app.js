@@ -1885,8 +1885,109 @@ function initDoodleCanvas() {
 }
 
 // ============================================================
-// RANKINGS, UMFRAGEN & BEICHTSTUHL
+// RANKINGS (MIT AUTOMATISCHER ÄHNLICHKEITS-ZUSAMMENFASSUNG), UMFRAGEN & BEICHTSTUHL
 // ============================================================
+function normalizeNomineeKey(raw) {
+  return String(raw || "")
+    .toLowerCase()
+    .trim()
+    .replace(/\bhr\.?\s+/g, "herr ")
+    .replace(/\bfr\.?\s+/g, "frau ")
+    .replace(/ä/g, "ae")
+    .replace(/ö/g, "oe")
+    .replace(/ü/g, "ue")
+    .replace(/ß/g, "ss")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9\s]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function stripTeacherTitle(key) {
+  return key.replace(/^(herr|frau)\s+/, "").trim();
+}
+
+function levenshteinDistance(a, b) {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  const curr = new Array(b.length + 1);
+  for (let i = 1; i <= a.length; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= b.length; j++) prev[j] = curr[j];
+  }
+  return prev[b.length];
+}
+
+function areNomineesSimilar(keyA, keyB) {
+  if (!keyA || !keyB) return false;
+  if (keyA === keyB) return true;
+
+  // "Herr Fuß" & "Fuß" zusammenfassen (wenn einer einen Titel hat und der andere nicht)
+  const hasTitleA = /^(herr|frau)\s+/.test(keyA);
+  const hasTitleB = /^(herr|frau)\s+/.test(keyB);
+  const coreA = stripTeacherTitle(keyA);
+  const coreB = stripTeacherTitle(keyB);
+
+  // Unterschiedliche Titel ("Herr X" vs "Frau X") nicht vermischen
+  if (hasTitleA && hasTitleB && keyA.split(" ")[0] !== keyB.split(" ")[0]) return false;
+
+  const cmpA = hasTitleA !== hasTitleB ? coreA : keyA;
+  const cmpB = hasTitleA !== hasTitleB ? coreB : keyB;
+  if (!cmpA || !cmpB) return false;
+  if (cmpA === cmpB && cmpA.length >= 3) return true;
+
+  const checkFuzzy = (a, b) => {
+    const maxLen = Math.max(a.length, b.length);
+    const dist = levenshteinDistance(a, b);
+    return (maxLen >= 4 && dist <= 1) || (maxLen >= 7 && dist <= 2);
+  };
+
+  return checkFuzzy(cmpA, cmpB) || checkFuzzy(keyA, keyB);
+}
+
+function groupRankingVotes(votes) {
+  const clusters = [];
+  votes.forEach((v) => {
+    const raw = (v.nominee_name || "").trim();
+    if (!raw) return;
+    const key = normalizeNomineeKey(raw);
+    let cluster = clusters.find((c) => areNomineesSimilar(c.key, key));
+    if (!cluster) {
+      cluster = { key, count: 0, variants: {} };
+      clusters.push(cluster);
+    }
+    cluster.count += 1;
+    cluster.variants[raw] = (cluster.variants[raw] || 0) + 1;
+    // Bevorzuge den ausführlicheren Key (z. B. mit "herr ...") als Cluster-Referenz
+    if (key.length > cluster.key.length) cluster.key = key;
+  });
+
+  return clusters
+    .map((c) => {
+      const bestLabel = Object.entries(c.variants).sort((a, b) => {
+        if (b[1] !== a[1]) return b[1] - a[1];
+        const aHasUpper = /[A-ZÄÖÜ]/.test(a[0]) ? 1 : 0;
+        const bHasUpper = /[A-ZÄÖÜ]/.test(b[0]) ? 1 : 0;
+        if (bHasUpper !== aHasUpper) return bHasUpper - aHasUpper;
+        return b[0].length - a[0].length;
+      })[0][0];
+      return {
+        displayName: bestLabel,
+        key: c.key,
+        count: c.count,
+        variantCount: Object.keys(c.variants).length,
+      };
+    })
+    .sort((a, b) => b.count - a.count);
+}
+
 function renderRankings() {
   const list = document.getElementById("rankings-list");
   const activeRankings = rankings.filter((r) => r.is_active);
@@ -1899,22 +2000,25 @@ function renderRankings() {
     .map((r) => {
       const votes = rankingVotes.filter((v) => v.ranking_id === r.id);
       const myVote = votes.find((v) => v.user_id === currentUser.id);
-      const counts = {};
-      votes.forEach((v) => {
-        counts[v.nominee_name] = (counts[v.nominee_name] || 0) + 1;
-      });
-      const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+      const grouped = groupRankingVotes(votes);
       const total = votes.length;
 
-      const barsHtml = sorted.length
-        ? sorted
-            .map(([name, count]) => {
-              const pct = Math.round((count / total) * 100);
+      const barsHtml = grouped.length
+        ? grouped
+            .map((g, idx) => {
+              const pct = Math.round((g.count / total) * 100);
+              const medal = idx === 0 ? "🥇 " : idx === 1 ? "🥈 " : idx === 2 ? "🥉 " : "";
+              const quickVoteBtn = !myVote
+                ? `<button onclick="voteRanking('${r.id}', ${JSON.stringify(g.displayName).replace(/"/g, "&quot;")})" class="ml-1.5 px-2 py-0.5 rounded-md surface-elevated border border-theme hover:border-indigo-400 text-[11px] font-bold active:scale-95 transition" title="Direkt für ${escapeHtml(g.displayName)} stimmen">+1</button>`
+                : "";
               return `
               <div class="space-y-1">
-                <div class="flex justify-between text-xs">
-                  <span class="font-semibold">${escapeHtml(name)}</span>
-                  <span class="text-muted">${count} (${pct}%)</span>
+                <div class="flex justify-between items-center text-xs gap-2">
+                  <span class="font-semibold truncate">${medal}${escapeHtml(g.displayName)}</span>
+                  <div class="flex items-center shrink-0">
+                    <span class="text-muted">${g.count} (${pct}%)</span>
+                    ${quickVoteBtn}
+                  </div>
                 </div>
                 <div class="w-full h-2.5 rounded-full surface-elevated overflow-hidden">
                   <div class="h-full btn-accent rounded-full" style="width:${pct}%"></div>
@@ -1955,14 +2059,25 @@ function renderRankings() {
     .join("");
 }
 
-window.voteRanking = async function (rankingId) {
-  const input = document.getElementById(`rank-input-${rankingId}`);
-  const nominee = input.value.trim();
+window.voteRanking = async function (rankingId, presetName = null) {
+  let nominee = presetName ? String(presetName).trim() : "";
+  if (!nominee) {
+    const input = document.getElementById(`rank-input-${rankingId}`);
+    nominee = input ? input.value.trim() : "";
+  }
   if (!nominee) return alert("Bitte gib einen Namen ein.");
+
+  // Wenn ein ähnlicher Eintrag schon existiert (z. B. "herr fuss" vs "Herr Fuß"), automatisch den gleichen Namen verwenden!
+  const existingVotes = rankingVotes.filter((v) => v.ranking_id === rankingId);
+  const grouped = groupRankingVotes(existingVotes);
+  const typedKey = normalizeNomineeKey(nominee);
+  const match = grouped.find((g) => areNomineesSimilar(g.key, typedKey));
+  const finalNominee = match ? match.displayName : nominee;
+
   const { error } = await sb.from("ranking_votes").insert({
     ranking_id: rankingId,
     user_id: currentUser.id,
-    nominee_name: nominee,
+    nominee_name: finalNominee,
   });
   if (error) alert("Du hast hier schon abgestimmt oder es gab einen Fehler.");
 };
