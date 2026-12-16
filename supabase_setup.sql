@@ -789,3 +789,56 @@ GRANT EXECUTE ON FUNCTION public.admin_set_class_password(TEXT) TO authenticated
 
 -- Realtime für profiles (damit Timeouts & Bans sofort beim User greifen!)
 ALTER PUBLICATION supabase_realtime ADD TABLE public.profiles;
+
+-- ============================================================
+-- 8. UPDATE: ZITATE-WALL ("OUT OF CONTEXT 09B") & OFFENE RANKINGS
+-- ============================================================
+
+-- Jeder (nicht gemutete) Nutzer darf eigene Rankings erstellen!
+DROP POLICY IF EXISTS "Nur Admin darf Rankings erstellen/bearbeiten" ON public.rankings;
+CREATE POLICY "Jeder darf Rankings erstellen" ON public.rankings
+  FOR INSERT TO authenticated
+  WITH CHECK (auth.uid() = created_by AND (public.is_admin() OR NOT public.is_user_muted()));
+
+CREATE POLICY "Admin darf Rankings bearbeiten" ON public.rankings
+  FOR UPDATE TO authenticated
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
+CREATE POLICY "Admin oder Ersteller darf Rankings löschen" ON public.rankings
+  FOR DELETE TO authenticated
+  USING (public.is_admin() OR auth.uid() = created_by);
+
+-- Zitate-Wall
+CREATE TABLE IF NOT EXISTS public.quotes (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  quote_text TEXT NOT NULL,
+  said_by TEXT NOT NULL,
+  context TEXT DEFAULT '',
+  submitted_by_name TEXT NOT NULL DEFAULT 'Anonym',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.quote_votes (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  quote_id UUID NOT NULL REFERENCES public.quotes(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (quote_id, user_id)
+);
+
+ALTER TABLE public.quotes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.quote_votes ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Zitate lesen" ON public.quotes FOR SELECT TO authenticated USING (TRUE);
+CREATE POLICY "Zitate erstellen" ON public.quotes FOR INSERT TO authenticated
+  WITH CHECK (auth.uid() = user_id AND (public.is_admin() OR NOT public.is_user_muted()));
+CREATE POLICY "Zitate löschen" ON public.quotes FOR DELETE TO authenticated
+  USING (public.is_admin() OR auth.uid() = user_id);
+
+CREATE POLICY "Zitate-Votes lesen" ON public.quote_votes FOR SELECT TO authenticated USING (TRUE);
+CREATE POLICY "Zitate voten" ON public.quote_votes FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
+CREATE POLICY "Zitate-Vote entfernen" ON public.quote_votes FOR DELETE TO authenticated USING (auth.uid() = user_id OR public.is_admin());
+
+ALTER PUBLICATION supabase_realtime ADD TABLE public.quotes, public.quote_votes;

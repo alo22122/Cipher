@@ -154,6 +154,9 @@
         <button data-tab="posts" class="nav-tab w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold text-muted transition">
           <span class="text-lg">📝</span><span>Posts / Blog</span>
         </button>
+        <button data-tab="quotes" class="nav-tab w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold text-muted transition">
+          <span class="text-lg">🗣️</span><span>Zitate-Wall</span>
+        </button>
         <button data-tab="rankings" class="nav-tab w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold text-muted transition">
           <span class="text-lg">🏆</span><span>Rankings</span>
         </button>
@@ -324,6 +327,7 @@
               <input id="photo-input" type="file" accept="image/*" class="hidden" />
               <button type="button" id="btn-upload-photo" class="text-xs font-semibold px-3 py-2 rounded-xl surface-elevated border border-theme active:scale-95 transition shrink-0">📷 Foto</button>
               <button type="button" id="btn-open-stickers" class="text-xs font-semibold px-3 py-2 rounded-xl surface-elevated border border-theme active:scale-95 transition shrink-0">🎞️ GIFs</button>
+              <button type="button" id="btn-open-doodle" class="text-xs font-semibold px-3 py-2 rounded-xl surface-elevated border border-theme active:scale-95 transition shrink-0">✏️ Malen</button>
               <button type="button" id="btn-icebreaker" class="text-xs font-semibold px-3 py-2 rounded-xl surface-elevated border border-theme active:scale-95 transition shrink-0">🎲 Frage</button>
               <button type="button" id="btn-add-icebreaker" class="text-xs font-semibold px-2.5 py-2 rounded-xl surface-elevated border border-theme active:scale-95 transition shrink-0" title="Eigene Zufallsfrage hinzufügen">＋</button>
               <div class="flex items-center gap-1.5 ml-auto shrink-0">
@@ -400,12 +404,36 @@
           </div>
         </section>
 
-        <!-- 2. KLASSEN-RANKINGS TAB -->
+        <!-- 1D. ZITATE-WALL ("OUT OF CONTEXT 09B") TAB -->
+        <section id="view-quotes" class="tab-view hidden h-full overflow-y-auto p-4 sm:p-6">
+          <div class="max-w-3xl mx-auto space-y-5">
+            <div class="surface-card border border-theme rounded-2xl p-5 space-y-3">
+              <div>
+                <h2 class="text-base font-extrabold">🗣️ Out of Context 09B – Zitate-Wall</h2>
+                <p class="text-xs text-muted">Sammle die lustigsten Lehrer- & Klassen-Sprüche – die besten Zitate landen durch Upvotes ganz oben!</p>
+              </div>
+              <textarea id="quote-text-input" rows="2" maxlength="400" placeholder="„Das lustige Zitat hier eingeben...“" class="input-field w-full rounded-xl px-4 py-3 text-sm"></textarea>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input id="quote-said-by" type="text" maxlength="60" placeholder="Wer hat's gesagt? (z. B. Herr Fuß, Max)" class="input-field rounded-xl px-4 py-2.5 text-sm" />
+                <input id="quote-context" type="text" maxlength="80" placeholder="Kontext / Fach (optional, z. B. Mathe)" class="input-field rounded-xl px-4 py-2.5 text-sm" />
+              </div>
+              <button type="button" id="btn-post-quote" class="px-5 py-2.5 rounded-xl text-sm font-bold btn-accent active:scale-95 transition">Zitat hinzufügen</button>
+            </div>
+            <div id="quotes-list" class="space-y-3"></div>
+          </div>
+        </section>
+
+        <!-- 2. KLASSEN-RANKINGS TAB (OFFEN FÜR ALLE!) -->
         <section id="view-rankings" class="tab-view hidden h-full overflow-y-auto p-4 sm:p-6">
           <div class="max-w-3xl mx-auto space-y-4">
-            <div>
-              <h2 class="text-xl font-extrabold">🏆 Wöchentliche Klassen-Rankings</h2>
-              <p class="text-sm text-muted">Stimme anonym für deine Mitschüler ab – pro Kategorie hat jeder genau 1 Stimme.</p>
+            <div class="surface-card border border-theme rounded-2xl p-5 space-y-3">
+              <div>
+                <h2 class="text-base font-extrabold">🏆 Eigenes Klassen-Ranking starten</h2>
+                <p class="text-xs text-muted">Jeder kann eigene Rankings erstellen (z. B. „Wer ist der beste Lehrer?“) – jeder hat 1 anonyme Stimme pro Ranking.</p>
+              </div>
+              <input id="user-ranking-title" type="text" maxlength="100" placeholder="Frage / Titel (z. B. Wer ist der beste Lehrer?)" class="input-field w-full rounded-xl px-4 py-2.5 text-sm font-semibold" />
+              <input id="user-ranking-desc" type="text" maxlength="160" placeholder="Kurze Beschreibung (optional)" class="input-field w-full rounded-xl px-4 py-2.5 text-xs" />
+              <button type="button" id="btn-user-create-ranking" class="px-5 py-2.5 rounded-xl text-sm font-bold btn-accent active:scale-95 transition">🏆 Ranking veröffentlichen</button>
             </div>
             <div id="rankings-list" class="space-y-4"></div>
           </div>
@@ -587,6 +615,49 @@
     </div>
   </div>
 
-  <script src="app.js?v=18"></script>
+  <!-- ==================== ZEICHENBRETT / DOODLE MODAL (IPAD & APPLE PENCIL) ==================== -->
+  <div id="doodle-modal" class="hidden fixed inset-0 z-[8600] bg-black/80 flex items-center justify-center p-3 sm:p-5">
+    <div class="surface-card border border-theme rounded-3xl w-full max-w-2xl flex flex-col overflow-hidden shadow-2xl">
+      <div class="px-5 py-3.5 border-b border-theme flex items-center justify-between gap-2">
+        <div>
+          <h2 class="text-base font-extrabold">✏️ Zeichenbrett (Finger & Apple Pencil)</h2>
+          <p class="text-[11px] text-muted">Wird winzig komprimiert (~10–20 KB) direkt in den Chat gesendet</p>
+        </div>
+        <button type="button" id="btn-close-doodle" class="w-9 h-9 rounded-xl surface-elevated border border-theme font-bold">✕</button>
+      </div>
+
+      <!-- Werkzeugleiste -->
+      <div class="px-4 py-2.5 surface-elevated border-b border-theme flex flex-wrap items-center gap-2">
+        <div id="doodle-colors" class="flex items-center gap-1.5">
+          <button type="button" data-color="#ffffff" class="doodle-color w-7 h-7 rounded-full border-2 border-indigo-400" style="background:#ffffff"></button>
+          <button type="button" data-color="#111827" class="doodle-color w-7 h-7 rounded-full border border-white/30" style="background:#111827"></button>
+          <button type="button" data-color="#ef4444" class="doodle-color w-7 h-7 rounded-full border border-white/20" style="background:#ef4444"></button>
+          <button type="button" data-color="#f59e0b" class="doodle-color w-7 h-7 rounded-full border border-white/20" style="background:#f59e0b"></button>
+          <button type="button" data-color="#22c55e" class="doodle-color w-7 h-7 rounded-full border border-white/20" style="background:#22c55e"></button>
+          <button type="button" data-color="#3b82f6" class="doodle-color w-7 h-7 rounded-full border border-white/20" style="background:#3b82f6"></button>
+          <button type="button" data-color="#ec4899" class="doodle-color w-7 h-7 rounded-full border border-white/20" style="background:#ec4899"></button>
+          <button type="button" data-color="#a855f7" class="doodle-color w-7 h-7 rounded-full border border-white/20" style="background:#a855f7"></button>
+        </div>
+        <div class="flex items-center gap-1.5 ml-auto">
+          <span class="text-[11px] text-muted">Stift:</span>
+          <input id="doodle-size" type="range" min="2" max="20" value="5" class="w-20 accent-indigo-500" />
+          <button type="button" id="btn-doodle-bg" class="text-xs px-2.5 py-1.5 rounded-lg surface-card border border-theme font-bold" title="Hintergrund Hell/Dunkel">🌗</button>
+          <button type="button" id="btn-doodle-clear" class="text-xs px-2.5 py-1.5 rounded-lg surface-card border border-theme text-red-400 font-bold">🗑️ Leeren</button>
+        </div>
+      </div>
+
+      <!-- Canvas -->
+      <div class="p-3 flex items-center justify-center bg-black/30">
+        <canvas id="doodle-canvas" width="600" height="380" class="w-full max-w-[600px] aspect-[600/380] rounded-2xl border border-theme cursor-crosshair" style="touch-action:none;"></canvas>
+      </div>
+
+      <!-- Absenden -->
+      <div class="px-4 py-3 border-t border-theme flex items-center justify-end gap-2">
+        <button type="button" id="btn-send-doodle" class="px-5 py-2.5 rounded-xl text-sm font-bold btn-accent active:scale-95 transition">🚀 In Chat senden</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=19"></script>
 </body>
 </html>

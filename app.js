@@ -122,6 +122,9 @@ let postComments = [];
 let postReactions = [];
 let pendingPostPhoto = null;
 
+let quotes = [];
+let quoteVotes = [];
+
 const loadedTabs = {
   stickers: false,
   icebreakers: false,
@@ -129,6 +132,7 @@ const loadedTabs = {
   polls: false,
   confessions: false,
   posts: false,
+  quotes: false,
 };
 
 let settings = {
@@ -906,7 +910,7 @@ async function ensureIcebreakersLoaded() {
 async function ensureRankingsLoaded() {
   if (loadedTabs.rankings) return;
   const [rRes, vRes] = await Promise.all([
-    sb.from("rankings").select("id,title,description,is_active").order("created_at", { ascending: false }),
+    sb.from("rankings").select("id,title,description,is_active,created_by").order("created_at", { ascending: false }),
     sb.from("ranking_votes").select("id,ranking_id,user_id,nominee_name"),
   ]);
   rankings = rRes.data || [];
@@ -914,6 +918,28 @@ async function ensureRankingsLoaded() {
   loadedTabs.rankings = true;
   renderRankings();
   renderAdminRankings();
+}
+
+async function ensureQuotesLoaded() {
+  if (loadedTabs.quotes) return;
+  const { data: qData } = await sb
+    .from("quotes")
+    .select("id,user_id,author_name,quote_text,said_by,context,created_at")
+    .order("created_at", { ascending: false })
+    .limit(60);
+  quotes = qData || [];
+
+  if (quotes.length > 0) {
+    const { data: vData } = await sb
+      .from("quote_votes")
+      .select("id,quote_id,user_id")
+      .in("quote_id", quotes.map((q) => q.id));
+    quoteVotes = vData || [];
+  } else {
+    quoteVotes = [];
+  }
+  loadedTabs.quotes = true;
+  renderQuotes();
 }
 
 async function ensurePollsLoaded() {
@@ -976,9 +1002,57 @@ function scrollChatToBottom() {
   });
 }
 
+function playMentionSound() {
+  if (!soundEnabled || panicActive) return;
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [880, 1175].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      const t = ctx.currentTime + i * 0.11;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.09, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.16);
+    });
+  } catch (_) {}
+}
+
+function isMentioningMe(text) {
+  if (!text || !currentProfile) return false;
+  const lower = text.toLowerCase();
+  const candidates = [
+    getCurrentDisplayName(),
+    currentProfile.real_name,
+    currentProfile.anon_name,
+    "alle",
+  ]
+    .filter(Boolean)
+    .map((n) => `@${n.toLowerCase()}`);
+  return candidates.some((tag) => lower.includes(tag));
+}
+
+function formatMessageWithMentions(text) {
+  const escaped = escapeHtml(text);
+  return escaped.replace(/(^|\s)(@[^\s.,!?;:]{2,28})/g, '$1<span class="px-1 py-0.5 rounded bg-indigo-500/30 text-indigo-200 font-bold">$2</span>');
+}
+
+window.mentionUser = function (name) {
+  const input = document.getElementById("chat-input");
+  if (!input) return;
+  const prefix = input.value && !input.value.endsWith(" ") ? " " : "";
+  input.value = `${input.value}${prefix}@${name} `;
+  input.focus();
+};
+
 function buildMessageNode(m) {
   const isOwn = m.user_id === currentUser.id;
   const isWhisper = Boolean(m.whisper_to_id);
+  const mentionsMe = !isOwn && isMentioningMe(m.content);
 
   const el = document.createElement("div");
   el.id = `msg-${m.id}`;
@@ -988,6 +1062,7 @@ function buildMessageNode(m) {
     isOwn ? "ml-auto msg-own" : "mr-auto",
     isWhisper ? "msg-whisper" : "",
     m.is_icebreaker ? "msg-icebreaker" : "",
+    mentionsMe ? "ring-1 ring-amber-400/75" : "",
   ].join(" ");
 
   const replyHtml = m.reply_preview_text
@@ -1002,6 +1077,10 @@ function buildMessageNode(m) {
       }</span>`
     : "";
 
+  const mentionBadge = mentionsMe
+    ? `<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/25 text-amber-300 font-bold">🔔 @du</span>`
+    : "";
+
   const mediaHtml = m.media_url
     ? `<img src="${escapeHtml(m.media_url)}" alt="Foto/Sticker" onclick="openPhotoLightbox(this.src)" class="mt-2 max-h-60 rounded-xl object-contain bg-black/20 cursor-pointer" loading="lazy" />`
     : "";
@@ -1014,8 +1093,9 @@ function buildMessageNode(m) {
     <div class="flex items-center justify-between gap-2 mb-1.5">
       <div class="flex items-center gap-2 min-w-0">
         ${renderAvatarHtml(m.sender_name, m.sender_color, m.sender_avatar_url, "w-7 h-7 text-[11px]")}
-        <span class="font-bold text-sm truncate" style="color:${escapeHtml(m.sender_color || "inherit")}">${escapeHtml(m.sender_name)}</span>
+        <button type="button" onclick="mentionUser('${escapeHtml(m.sender_name)}')" class="font-bold text-sm truncate hover:underline text-left" style="color:${escapeHtml(m.sender_color || "inherit")}" title="Tippen für @Mention">${escapeHtml(m.sender_name)}</button>
         ${whisperBadge}
+        ${mentionBadge}
         <span class="text-[11px] text-muted shrink-0">${formatTime(m.created_at)}</span>
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
@@ -1024,7 +1104,7 @@ function buildMessageNode(m) {
       </div>
     </div>
     ${replyHtml}
-    ${m.content ? `<div class="text-[15px] leading-snug whitespace-pre-wrap break-words">${escapeHtml(m.content)}</div>` : ""}
+    ${m.content ? `<div class="text-[15px] leading-snug whitespace-pre-wrap break-words">${formatMessageWithMentions(m.content)}</div>` : ""}
     ${mediaHtml}
     <div id="reactions-${m.id}" class="flex items-center flex-wrap gap-1.5 mt-2.5">${buildReactionsHtml(m.id)}</div>
   `;
@@ -1600,13 +1680,218 @@ window.deletePostComment = async function (commentId) {
 };
 
 // ============================================================
+// ZITATE-WALL ("OUT OF CONTEXT 09B")
+// ============================================================
+function renderQuotes() {
+  const list = document.getElementById("quotes-list");
+  if (!list) return;
+  if (quotes.length === 0) {
+    list.innerHTML = `<div class="text-sm text-muted text-center py-8">Noch keine Zitate. Poste den ersten legendären Spruch aus der 09B! 🗣️</div>`;
+    return;
+  }
+
+  const enriched = quotes
+    .map((q) => {
+      const votes = quoteVotes.filter((v) => v.quote_id === q.id);
+      return {
+        ...q,
+        voteCount: votes.length,
+        myVoted: votes.some((v) => v.user_id === currentUser.id),
+      };
+    })
+    .sort((a, b) => b.voteCount - a.voteCount || new Date(b.created_at) - new Date(a.created_at));
+
+  list.innerHTML = enriched
+    .map((q, idx) => {
+      const isTop = idx === 0 && q.voteCount > 0;
+      const canDelete = currentProfile?.is_admin || q.user_id === currentUser.id;
+      return `
+        <div class="surface-card border ${isTop ? "border-amber-400/60 ring-1 ring-amber-400/30" : "border-theme"} rounded-2xl p-4 flex items-start gap-3.5">
+          <button onclick="toggleQuoteVote('${q.id}')" class="shrink-0 flex flex-col items-center justify-center w-12 py-2 rounded-xl border transition active:scale-95 ${
+            q.myVoted ? "btn-accent border-transparent" : "surface-elevated border-theme hover:border-indigo-400"
+          }" title="Upvote">
+            <span class="text-sm leading-none">▲</span>
+            <span class="text-xs font-extrabold mt-0.5">${q.voteCount}</span>
+          </button>
+          <div class="flex-1 min-w-0 space-y-1.5">
+            ${isTop ? `<span class="inline-block text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">🏆 Zitat der Woche</span>` : ""}
+            <p class="text-[15px] font-semibold leading-snug break-words">„${escapeHtml(q.quote_text)}“</p>
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+              <span class="font-bold text-indigo-300">— ${escapeHtml(q.said_by)}</span>
+              ${q.context ? `<span class="px-2 py-0.5 rounded-md surface-elevated border border-theme text-[11px]">${escapeHtml(q.context)}</span>` : ""}
+              <span class="text-[11px]">• von ${escapeHtml(q.author_name || "Anonym")} • ${formatTime(q.created_at)}</span>
+            </div>
+          </div>
+          ${canDelete ? `<button onclick="deleteQuote('${q.id}')" class="text-xs px-2 py-1 rounded-lg surface-elevated border border-theme text-red-400 shrink-0" title="Löschen">🗑️</button>` : ""}
+        </div>`;
+    })
+    .join("");
+}
+
+window.toggleQuoteVote = async function (quoteId) {
+  const existing = quoteVotes.find((v) => v.quote_id === quoteId && v.user_id === currentUser.id);
+  if (existing) {
+    const { error } = await sb.from("quote_votes").delete().eq("id", existing.id);
+    if (!error) {
+      quoteVotes = quoteVotes.filter((v) => v.id !== existing.id);
+      renderQuotes();
+    }
+  } else {
+    const { data, error } = await sb
+      .from("quote_votes")
+      .insert({ quote_id: quoteId, user_id: currentUser.id })
+      .select("id,quote_id,user_id")
+      .single();
+    if (!error && data && !quoteVotes.some((v) => v.id === data.id)) {
+      quoteVotes.push(data);
+      renderQuotes();
+    }
+  }
+};
+
+window.deleteQuote = async function (quoteId) {
+  if (!confirm("Dieses Zitat wirklich löschen?")) return;
+  const { error } = await sb.from("quotes").delete().eq("id", quoteId);
+  if (error) return alert("Fehler beim Löschen: " + error.message);
+  quotes = quotes.filter((q) => q.id !== quoteId);
+  quoteVotes = quoteVotes.filter((v) => v.quote_id !== quoteId);
+  renderQuotes();
+};
+
+// ============================================================
+// ZEICHENBRETT / DOODLE CANVAS (IPAD FINGER & APPLE PENCIL)
+// ============================================================
+let doodleInitialized = false;
+function initDoodleCanvas() {
+  if (doodleInitialized) return;
+  const modal = document.getElementById("doodle-modal");
+  const canvas = document.getElementById("doodle-canvas");
+  if (!modal || !canvas) return;
+  doodleInitialized = true;
+
+  const ctx = canvas.getContext("2d");
+  let drawing = false;
+  let hasDrawn = false;
+  let strokeColor = "#ffffff";
+  let darkBg = true;
+  let lastX = 0;
+  let lastY = 0;
+
+  function fillCanvasBg() {
+    ctx.save();
+    ctx.fillStyle = darkBg ? "#111827" : "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
+    hasDrawn = false;
+  }
+
+  fillCanvasBg();
+
+  function getPoint(e) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((e.clientX - rect.left) / rect.width) * canvas.width,
+      y: ((e.clientY - rect.top) / rect.height) * canvas.height,
+    };
+  }
+
+  canvas.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    canvas.setPointerCapture(e.pointerId);
+    drawing = true;
+    hasDrawn = true;
+    const pt = getPoint(e);
+    lastX = pt.x;
+    lastY = pt.y;
+    const baseSize = parseInt(document.getElementById("doodle-size")?.value || "5", 10);
+    ctx.fillStyle = strokeColor;
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, baseSize / 2, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  canvas.addEventListener("pointermove", (e) => {
+    if (!drawing) return;
+    e.preventDefault();
+    const pt = getPoint(e);
+    const baseSize = parseInt(document.getElementById("doodle-size")?.value || "5", 10);
+    const pressure = e.pointerType === "pen" && e.pressure > 0 ? Math.max(0.4, e.pressure * 1.6) : 1;
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = Math.max(1.5, baseSize * pressure);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(lastX, lastY);
+    ctx.lineTo(pt.x, pt.y);
+    ctx.stroke();
+    lastX = pt.x;
+    lastY = pt.y;
+  });
+
+  const endDraw = () => {
+    drawing = false;
+  };
+  canvas.addEventListener("pointerup", endDraw);
+  canvas.addEventListener("pointercancel", endDraw);
+
+  document.querySelectorAll(".doodle-color").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      strokeColor = btn.dataset.color || "#ffffff";
+      document.querySelectorAll(".doodle-color").forEach((b) => b.classList.remove("ring-2", "ring-indigo-400", "scale-110"));
+      btn.classList.add("ring-2", "ring-indigo-400", "scale-110");
+    });
+  });
+
+  document.getElementById("btn-doodle-bg")?.addEventListener("click", () => {
+    darkBg = !darkBg;
+    if (!darkBg && strokeColor === "#ffffff") strokeColor = "#111827";
+    if (darkBg && strokeColor === "#111827") strokeColor = "#ffffff";
+    fillCanvasBg();
+  });
+
+  document.getElementById("btn-doodle-clear")?.addEventListener("click", fillCanvasBg);
+
+  document.getElementById("btn-open-doodle")?.addEventListener("click", () => {
+    if (isCurrentUserMuted()) return alert("Du bist aktuell im Timeout oder gesperrt.");
+    if (settings.chat_frozen && !currentProfile.is_admin) return alert("Der Chat ist aktuell gesperrt.");
+    if (settings.photos_disabled && !currentProfile.is_admin) return alert("📷 Bilder/Zeichnungen sind aktuell vom Admin deaktiviert.");
+    modal.classList.remove("hidden");
+  });
+
+  document.getElementById("btn-close-doodle")?.addEventListener("click", () => modal.classList.add("hidden"));
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) modal.classList.add("hidden");
+  });
+
+  document.getElementById("btn-send-doodle")?.addEventListener("click", async () => {
+    if (!hasDrawn) return alert("Mal erst etwas aufs Zeichenbrett! ✏️");
+    const btn = document.getElementById("btn-send-doodle");
+    btn.disabled = true;
+    btn.textContent = "⏳ Sende...";
+    try {
+      // Ultra-kompaktes WebP/JPEG (~10–25 KB) für minimalen Supabase Egress
+      let dataUrl = canvas.toDataURL("image/webp", 0.55);
+      if (!dataUrl.startsWith("data:image/webp") || dataUrl.length > 48000) {
+        dataUrl = canvas.toDataURL("image/jpeg", 0.55);
+      }
+      await sendChatMessage({ content: "", mediaUrl: dataUrl });
+      fillCanvasBg();
+      modal.classList.add("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "🚀 In Chat senden";
+    }
+  });
+}
+
+// ============================================================
 // RANKINGS, UMFRAGEN & BEICHTSTUHL
 // ============================================================
 function renderRankings() {
   const list = document.getElementById("rankings-list");
   const activeRankings = rankings.filter((r) => r.is_active);
   if (activeRankings.length === 0) {
-    list.innerHTML = `<div class="text-sm text-muted">Aktuell laufen keine Klassen-Rankings.</div>`;
+    list.innerHTML = `<div class="text-sm text-muted">Aktuell laufen keine Klassen-Rankings. Starte oben das erste! 🏆</div>`;
     return;
   }
 
@@ -1642,13 +1927,14 @@ function renderRankings() {
       const voteForm = myVote
         ? `<div class="text-xs text-emerald-400 font-semibold pt-2">✅ Du hast abgestimmt für: ${escapeHtml(myVote.nominee_name)}</div>`
         : `<div class="flex gap-2 pt-2">
-             <input id="rank-input-${r.id}" type="text" placeholder="Name eines Mitschülers eingeben..." class="input-field flex-1 rounded-xl px-3.5 py-2 text-xs" />
+             <input id="rank-input-${r.id}" type="text" placeholder="Name (z. B. Lehrer oder Mitschüler) eingeben..." class="input-field flex-1 rounded-xl px-3.5 py-2 text-xs" />
              <button onclick="voteRanking('${r.id}')" class="px-3.5 py-2 rounded-xl text-xs font-bold btn-accent">Abstimmen</button>
            </div>`;
 
-      const adminControls = currentProfile?.is_admin
+      const canDelete = currentProfile?.is_admin || r.created_by === currentUser.id;
+      const controlsHtml = canDelete
         ? `<div class="flex items-center gap-1.5 shrink-0">
-             <button onclick="adminEditRanking('${r.id}')" class="text-xs px-2 py-1 rounded-lg surface-elevated border border-theme" title="Bearbeiten">✏️</button>
+             ${currentProfile?.is_admin ? `<button onclick="adminEditRanking('${r.id}')" class="text-xs px-2 py-1 rounded-lg surface-elevated border border-theme" title="Bearbeiten">✏️</button>` : ""}
              <button onclick="adminDeleteRanking('${r.id}')" class="text-xs px-2 py-1 rounded-lg surface-elevated border border-theme text-red-400" title="Löschen">🗑️</button>
            </div>`
         : "";
@@ -1660,7 +1946,7 @@ function renderRankings() {
               <h3 class="font-bold text-base">${escapeHtml(r.title)}</h3>
               ${r.description ? `<p class="text-xs text-muted">${escapeHtml(r.description)}</p>` : ""}
             </div>
-            ${adminControls}
+            ${controlsHtml}
           </div>
           <div class="space-y-2">${barsHtml}</div>
           ${voteForm}
@@ -2123,7 +2409,10 @@ function setupRealtime() {
         messages.push(msg);
         if (messages.length > 100) messages.shift();
         appendMessageDom(msg, msg.user_id === currentUser.id);
-        if (msg.user_id !== currentUser.id) playNotificationSound();
+        if (msg.user_id !== currentUser.id) {
+          if (isMentioningMe(msg.content)) playMentionSound();
+          else playNotificationSound();
+        }
       }
     })
     .on("postgres_changes", { event: "DELETE", schema: "public", table: "messages" }, (p) => {
@@ -2285,6 +2574,31 @@ function setupRealtime() {
       postReactions = postReactions.filter((x) => x.id !== p.old.id);
       renderPosts();
     })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "quotes" }, (p) => {
+      if (!loadedTabs.quotes) return;
+      if (!quotes.some((q) => q.id === p.new.id)) {
+        quotes.unshift(p.new);
+        renderQuotes();
+      }
+    })
+    .on("postgres_changes", { event: "DELETE", schema: "public", table: "quotes" }, (p) => {
+      if (!loadedTabs.quotes) return;
+      quotes = quotes.filter((q) => q.id !== p.old.id);
+      quoteVotes = quoteVotes.filter((v) => v.quote_id !== p.old.id);
+      renderQuotes();
+    })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "quote_votes" }, (p) => {
+      if (!loadedTabs.quotes) return;
+      if (!quoteVotes.some((v) => v.id === p.new.id)) {
+        quoteVotes.push(p.new);
+        renderQuotes();
+      }
+    })
+    .on("postgres_changes", { event: "DELETE", schema: "public", table: "quote_votes" }, (p) => {
+      if (!loadedTabs.quotes) return;
+      quoteVotes = quoteVotes.filter((v) => v.id !== p.old.id);
+      renderQuotes();
+    })
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "app_settings" }, (p) => {
       applySettingRow(p.new);
       renderSettingsUI();
@@ -2338,6 +2652,7 @@ function bindAppListeners() {
         await loadClassMembers();
       }
       if (target === "posts") await ensurePostsLoaded();
+      if (target === "quotes") await ensureQuotesLoaded();
       if (target === "rankings") await ensureRankingsLoaded();
       if (target === "polls") await ensurePollsLoaded();
       if (target === "confessions") await ensureConfessionsLoaded();
@@ -2919,6 +3234,72 @@ function bindAppListeners() {
       btn.textContent = prev;
     }
   });
+
+  // Zitate-Wall: Neues Zitat posten
+  document.getElementById("btn-post-quote")?.addEventListener("click", async () => {
+    if (isCurrentUserMuted()) return alert("Du bist aktuell im Timeout oder gesperrt.");
+    const textEl = document.getElementById("quote-text-input");
+    const byEl = document.getElementById("quote-said-by");
+    const ctxEl = document.getElementById("quote-context");
+    const quote_text = textEl.value.trim();
+    const said_by = byEl.value.trim();
+    const context = ctxEl.value.trim();
+    if (!quote_text || !said_by) return alert("Bitte gib das Zitat und wer es gesagt hat ein!");
+
+    const { data, error } = await sb
+      .from("quotes")
+      .insert({
+        user_id: currentUser.id,
+        author_name: getCurrentDisplayName(),
+        quote_text,
+        said_by,
+        context: context || null,
+      })
+      .select("id,user_id,author_name,quote_text,said_by,context,created_at")
+      .single();
+
+    if (error) return alert("Zitat konnte nicht gespeichert werden: " + error.message);
+    textEl.value = "";
+    byEl.value = "";
+    ctxEl.value = "";
+    if (data && !quotes.some((q) => q.id === data.id)) {
+      quotes.unshift(data);
+      renderQuotes();
+    }
+  });
+
+  // Offenes Ranking-System: Jeder kann ein eigenes Ranking starten
+  document.getElementById("btn-user-create-ranking")?.addEventListener("click", async () => {
+    if (isCurrentUserMuted()) return alert("Du bist aktuell im Timeout oder gesperrt.");
+    const titleEl = document.getElementById("user-ranking-title");
+    const descEl = document.getElementById("user-ranking-desc");
+    const title = titleEl.value.trim();
+    const description = descEl.value.trim();
+    if (title.length < 3) return alert("Bitte gib eine Ranking-Frage ein (mind. 3 Zeichen).");
+
+    const { data, error } = await sb
+      .from("rankings")
+      .insert({
+        title,
+        description,
+        is_active: true,
+        created_by: currentUser.id,
+      })
+      .select("id,title,description,is_active,created_by")
+      .single();
+
+    if (error) return alert("Ranking konnte nicht erstellt werden: " + error.message);
+    titleEl.value = "";
+    descEl.value = "";
+    if (data && !rankings.some((r) => r.id === data.id)) {
+      rankings.unshift(data);
+      renderRankings();
+      renderAdminRankings();
+    }
+  });
+
+  // Zeichenbrett / Doodle Canvas initialisieren
+  initDoodleCanvas();
 }
 
 // ============================================================
