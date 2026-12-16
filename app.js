@@ -953,84 +953,138 @@ async function ensureConfessionsLoaded() {
 // ============================================================
 // RENDERING: CHAT
 // ============================================================
-function renderMessages(scrollToBottom = false) {
+function buildReactionsHtml(msgId) {
+  const msgReactions = reactions.filter((r) => r.message_id === msgId);
+  return CHAT_EMOJIS.map((emoji) => {
+    const list = msgReactions.filter((r) => r.emoji === emoji);
+    const mine = list.some((r) => r.user_id === currentUser.id);
+    return `<button onclick="toggleMessageReaction('${msgId}', '${emoji}')" class="reaction-pill ${
+      mine ? "reacted" : ""
+    } text-xs px-2 py-1 rounded-full">
+      ${emoji}${list.length > 0 ? ` <span class="font-bold">${list.length}</span>` : ""}
+    </button>`;
+  }).join("");
+}
+
+function scrollChatToBottom() {
   const container = document.getElementById("messages-container");
+  if (!container) return;
+  window.scrollTo(0, 0);
+  container.scrollTop = container.scrollHeight;
+  requestAnimationFrame(() => {
+    container.scrollTop = container.scrollHeight;
+  });
+}
+
+function buildMessageNode(m) {
+  const isOwn = m.user_id === currentUser.id;
+  const isWhisper = Boolean(m.whisper_to_id);
+
+  const el = document.createElement("div");
+  el.id = `msg-${m.id}`;
+  el.dataset.created = m.created_at;
+  el.className = [
+    "msg-card p-3.5 max-w-[85%] sm:max-w-xl",
+    isOwn ? "ml-auto msg-own" : "mr-auto",
+    isWhisper ? "msg-whisper" : "",
+    m.is_icebreaker ? "msg-icebreaker" : "",
+  ].join(" ");
+
+  const replyHtml = m.reply_preview_text
+    ? `<div class="text-xs text-muted surface-elevated rounded-lg px-2.5 py-1.5 mb-2 border-l-2 border-indigo-400 truncate">
+         ↩️ <strong>${escapeHtml(m.reply_preview_name || "")}:</strong> ${escapeHtml(m.reply_preview_text)}
+       </div>`
+    : "";
+
+  const whisperBadge = isWhisper
+    ? `<span class="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/30 text-purple-200 font-bold">🤫 Flüstern ${
+        isOwn ? `an ${escapeHtml(m.whisper_to_name || "")}` : "an dich"
+      }</span>`
+    : "";
+
+  const mediaHtml = m.media_url
+    ? `<img src="${escapeHtml(m.media_url)}" alt="Foto/Sticker" onclick="openPhotoLightbox(this.src)" class="mt-2 max-h-60 rounded-xl object-contain bg-black/20 cursor-pointer" loading="lazy" />`
+    : "";
+
+  const deleteBtn = currentProfile?.is_admin || isOwn
+    ? `<button onclick="deleteMessage('${m.id}')" class="text-xs text-muted hover:text-red-400 p-1" title="Löschen">🗑️</button>`
+    : "";
+
+  el.innerHTML = `
+    <div class="flex items-center justify-between gap-2 mb-1.5">
+      <div class="flex items-center gap-2 min-w-0">
+        ${renderAvatarHtml(m.sender_name, m.sender_color, m.sender_avatar_url, "w-7 h-7 text-[11px]")}
+        <span class="font-bold text-sm truncate" style="color:${escapeHtml(m.sender_color || "inherit")}">${escapeHtml(m.sender_name)}</span>
+        ${whisperBadge}
+        <span class="text-[11px] text-muted shrink-0">${formatTime(m.created_at)}</span>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button onclick="startReply('${m.id}')" class="text-xs text-muted hover:text-white p-1" title="Antworten">↩️</button>
+        ${deleteBtn}
+      </div>
+    </div>
+    ${replyHtml}
+    ${m.content ? `<div class="text-[15px] leading-snug whitespace-pre-wrap break-words">${escapeHtml(m.content)}</div>` : ""}
+    ${mediaHtml}
+    <div id="reactions-${m.id}" class="flex items-center flex-wrap gap-1.5 mt-2.5">${buildReactionsHtml(m.id)}</div>
+  `;
+  return el;
+}
+
+function renderMessages(scrollToBottom = true) {
+  const container = document.getElementById("messages-container");
+  if (!container) return;
   const cutoff = Date.now() - 24 * 60 * 60 * 1000;
   const visibleMsgs = messages.filter((m) => new Date(m.created_at).getTime() >= cutoff);
 
-  const prevScrollTop = container.scrollTop;
-  const wasNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 220;
-
-  let html = `<div class="text-center text-xs text-muted py-2">⏳ Selbstzerstörender Chat: Nachrichten verschwinden nach 24 Stunden.</div>`;
+  const frag = document.createDocumentFragment();
+  const notice = document.createElement("div");
+  notice.className = "text-center text-xs text-muted py-2";
+  notice.textContent = "⏳ Selbstzerstörender Chat: Nachrichten verschwinden nach 24 Stunden.";
+  frag.appendChild(notice);
 
   for (const m of visibleMsgs) {
-    const isOwn = m.user_id === currentUser.id;
-    const isWhisper = Boolean(m.whisper_to_id);
-    const msgReactions = reactions.filter((r) => r.message_id === m.id);
-
-    const cardClasses = [
-      "msg-card p-3.5 max-w-[85%] sm:max-w-xl",
-      isOwn ? "ml-auto msg-own" : "mr-auto",
-      isWhisper ? "msg-whisper" : "",
-      m.is_icebreaker ? "msg-icebreaker" : "",
-    ].join(" ");
-
-    const replyHtml = m.reply_preview_text
-      ? `<div class="text-xs text-muted surface-elevated rounded-lg px-2.5 py-1.5 mb-2 border-l-2 border-indigo-400 truncate">
-           ↩️ <strong>${escapeHtml(m.reply_preview_name || "")}:</strong> ${escapeHtml(m.reply_preview_text)}
-         </div>`
-      : "";
-
-    const whisperBadge = isWhisper
-      ? `<span class="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/30 text-purple-200 font-bold">🤫 Flüstern ${
-          isOwn ? `an ${escapeHtml(m.whisper_to_name || "")}` : "an dich"
-        }</span>`
-      : "";
-
-    const mediaHtml = m.media_url
-      ? `<img src="${escapeHtml(m.media_url)}" alt="Foto/Sticker" onclick="openPhotoLightbox(this.src)" class="mt-2 max-h-60 rounded-xl object-contain bg-black/20 cursor-pointer hover:opacity-95 transition" loading="lazy" />`
-      : "";
-
-    const reactionButtons = CHAT_EMOJIS.map((emoji) => {
-      const list = msgReactions.filter((r) => r.emoji === emoji);
-      const mine = list.some((r) => r.user_id === currentUser.id);
-      return `<button onclick="toggleMessageReaction('${m.id}', '${emoji}')" class="reaction-pill ${
-        mine ? "reacted" : ""
-      } text-xs px-2 py-1 rounded-full">
-        ${emoji}${list.length > 0 ? ` <span class="font-bold">${list.length}</span>` : ""}
-      </button>`;
-    }).join("");
-
-    const deleteBtn = currentProfile?.is_admin || isOwn
-      ? `<button onclick="deleteMessage('${m.id}')" class="text-xs text-muted hover:text-red-400 p-1" title="Löschen">🗑️</button>`
-      : "";
-
-    html += `
-      <div class="${cardClasses}">
-        <div class="flex items-center justify-between gap-2 mb-1.5">
-          <div class="flex items-center gap-2 min-w-0">
-            ${renderAvatarHtml(m.sender_name, m.sender_color, m.sender_avatar_url, "w-7 h-7 text-[11px]")}
-            <span class="font-bold text-sm truncate" style="color:${escapeHtml(m.sender_color || "inherit")}">${escapeHtml(m.sender_name)}</span>
-            ${whisperBadge}
-            <span class="text-[11px] text-muted shrink-0">${formatTime(m.created_at)}</span>
-          </div>
-          <div class="flex items-center gap-1.5 shrink-0">
-            <button onclick="startReply('${m.id}')" class="text-xs text-muted hover:text-white p-1" title="Antworten">↩️</button>
-            ${deleteBtn}
-          </div>
-        </div>
-        ${replyHtml}
-        ${m.content ? `<div class="text-[15px] leading-snug whitespace-pre-wrap break-words">${escapeHtml(m.content)}</div>` : ""}
-        ${mediaHtml}
-        <div class="flex items-center flex-wrap gap-1.5 mt-2.5">${reactionButtons}</div>
-      </div>
-    `;
+    frag.appendChild(buildMessageNode(m));
   }
 
-  container.innerHTML = html;
-  const shouldScrollBottom = scrollToBottom || wasNearBottom;
-  requestAnimationFrame(() => {
-    container.scrollTop = shouldScrollBottom ? container.scrollHeight : prevScrollTop;
+  container.replaceChildren(frag);
+  if (scrollToBottom) scrollChatToBottom();
+}
+
+function appendMessageDom(m, forceScroll = false) {
+  const container = document.getElementById("messages-container");
+  if (!container || document.getElementById(`msg-${m.id}`)) return;
+
+  const wasNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 220;
+  const node = buildMessageNode(m);
+  container.appendChild(node);
+
+  // Älteste DOM-Knoten begrenzen für flüssige 60 FPS auf dem iPad
+  const cards = container.querySelectorAll(".msg-card");
+  if (cards.length > 100) cards[0].remove();
+
+  if (forceScroll || wasNearBottom) {
+    scrollChatToBottom();
+    const img = node.querySelector("img[onclick]");
+    if (img) img.addEventListener("load", () => scrollChatToBottom(), { once: true });
+  }
+}
+
+function updateMessageReactionsDom(msgId) {
+  const box = document.getElementById(`reactions-${msgId}`);
+  if (box) box.innerHTML = buildReactionsHtml(msgId);
+}
+
+function removeMessageDom(msgId) {
+  document.getElementById(`msg-${msgId}`)?.remove();
+}
+
+function pruneExpiredMessagesDom() {
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+  messages = messages.filter((m) => new Date(m.created_at).getTime() >= cutoff);
+  document.querySelectorAll("#messages-container .msg-card").forEach((el) => {
+    const ts = new Date(el.dataset.created || 0).getTime();
+    if (ts && ts < cutoff) el.remove();
   });
 }
 
@@ -1281,7 +1335,7 @@ window.deleteMessage = async function (messageId) {
   const { error } = await sb.from("messages").delete().eq("id", messageId);
   if (error) return alert("Fehler beim Löschen: " + error.message);
   messages = messages.filter((m) => m.id !== messageId);
-  renderMessages(false);
+  removeMessageDom(messageId);
 };
 
 // ============================================================
@@ -2068,23 +2122,24 @@ function setupRealtime() {
       if (!messages.some((m) => m.id === msg.id)) {
         messages.push(msg);
         if (messages.length > 100) messages.shift();
-        renderMessages(msg.user_id === currentUser.id);
+        appendMessageDom(msg, msg.user_id === currentUser.id);
         if (msg.user_id !== currentUser.id) playNotificationSound();
       }
     })
     .on("postgres_changes", { event: "DELETE", schema: "public", table: "messages" }, (p) => {
       messages = messages.filter((m) => m.id !== p.old.id);
-      renderMessages(false);
+      removeMessageDom(p.old.id);
     })
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "message_reactions" }, (p) => {
       if (!reactions.some((r) => r.id === p.new.id)) {
         reactions.push(p.new);
-        renderMessages(false);
+        updateMessageReactionsDom(p.new.message_id);
       }
     })
     .on("postgres_changes", { event: "DELETE", schema: "public", table: "message_reactions" }, (p) => {
+      const removed = reactions.find((r) => r.id === p.old.id);
       reactions = reactions.filter((r) => r.id !== p.old.id);
-      renderMessages(false);
+      if (removed) updateMessageReactionsDom(removed.message_id);
     })
     .on("postgres_changes", { event: "UPDATE", schema: "public", table: "app_settings" }, (p) => {
       applySettingRow(p.new);
@@ -2536,20 +2591,29 @@ function bindAppListeners() {
     if (!text && !pendingPhotoDataUrl) return;
     const photoToSend = pendingPhotoDataUrl;
     chatInput.value = "";
+    window.scrollTo(0, 0);
     await sendChatMessage({ content: text, mediaUrl: photoToSend });
+    scrollChatToBottom();
   });
 
   document.getElementById("btn-clear-meta").addEventListener("click", clearReply);
 
   const picker = document.getElementById("sticker-picker");
+  function closeStickerPicker() {
+    picker.classList.add("hidden");
+    const grid = document.getElementById("sticker-grid");
+    if (grid) grid.innerHTML = "";
+  }
   document.getElementById("btn-open-stickers").addEventListener("click", async () => {
-    picker.classList.toggle("hidden");
-    if (!picker.classList.contains("hidden")) {
+    if (picker.classList.contains("hidden")) {
+      picker.classList.remove("hidden");
       renderStickers();
       await Promise.all([ensureStickersLoaded(), loadGiphyCategory(activeGifCategory)]);
+    } else {
+      closeStickerPicker();
     }
   });
-  document.getElementById("btn-close-stickers").addEventListener("click", () => picker.classList.add("hidden"));
+  document.getElementById("btn-close-stickers").addEventListener("click", closeStickerPicker);
 
   document.querySelectorAll(".gif-cat-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -2877,7 +2941,7 @@ setupAuthUI();
 updateBreakCountdown();
 setInterval(updateBreakCountdown, 1000);
 setInterval(() => {
-  if (currentUser) renderMessages(false);
+  if (currentUser) pruneExpiredMessagesDom();
 }, 60000);
 
 sb.auth.onAuthStateChange((_event, session) => {
