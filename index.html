@@ -254,6 +254,20 @@
         <section id="view-chat" class="tab-view h-full flex flex-col">
           <div id="chat-status-banner" class="hidden px-4 py-2 text-xs font-bold text-center bg-amber-500/20 text-amber-300 border-b border-amber-500/30"></div>
 
+          <!-- Angepinnte Nachricht (#8) -->
+          <div id="pinned-message-bar" class="hidden px-3.5 py-2 surface-elevated border-b border-theme flex items-center gap-2 text-xs shrink-0">
+            <span class="text-amber-400 font-extrabold shrink-0">📌 Angepinnt:</span>
+            <button type="button" id="btn-jump-pinned" class="flex-1 text-left truncate hover:underline text-muted"></button>
+            <button type="button" id="btn-unpin-message" class="hidden text-red-400 font-bold px-2 py-0.5 rounded-lg hover:bg-white/5 shrink-0" title="Anpinnen aufheben">✕</button>
+          </div>
+
+          <!-- Chat-Suche (#8) -->
+          <div id="chat-search-bar" class="hidden px-3.5 py-2 surface-card border-b border-theme flex items-center gap-2 shrink-0">
+            <input id="chat-search-input" type="search" placeholder="🔍 Im Chat suchen (Text oder Name)..." class="input-field flex-1 rounded-xl px-3.5 py-1.5 text-xs sm:text-sm" />
+            <span id="chat-search-count" class="text-[11px] text-muted font-semibold shrink-0"></span>
+            <button type="button" id="btn-close-chat-search" class="text-xs px-2.5 py-1.5 rounded-xl surface-elevated border border-theme font-bold shrink-0">✕</button>
+          </div>
+
           <!-- Nachrichten -->
           <div id="messages-container" class="flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-3">
             <div class="text-center text-xs text-muted py-4">Nachrichten älter als 24 Stunden verschwinden automatisch ⏳</div>
@@ -266,6 +280,34 @@
           <div id="compose-meta" class="hidden px-4 py-2 surface-elevated border-t border-theme flex items-center justify-between text-xs">
             <span id="compose-meta-text" class="truncate font-medium"></span>
             <button id="btn-clear-meta" class="text-red-400 font-bold ml-3 px-2 py-0.5 rounded-lg hover:bg-white/5">✕</button>
+          </div>
+
+          <!-- Slash-Commands Schnellhilfe (#6) -->
+          <div id="slash-cmd-bar" class="hidden px-3.5 py-2 surface-elevated border-t border-theme flex items-center gap-1.5 overflow-x-auto no-scrollbar text-xs shrink-0">
+            <span class="text-[11px] font-bold text-muted shrink-0">🤖 Befehle:</span>
+            <button type="button" data-cmd="/würfel" class="slash-chip px-2.5 py-1 rounded-lg surface-card border border-theme font-semibold shrink-0">/würfel</button>
+            <button type="button" data-cmd="/münze" class="slash-chip px-2.5 py-1 rounded-lg surface-card border border-theme font-semibold shrink-0">/münze</button>
+            <button type="button" data-cmd="/8ball " class="slash-chip px-2.5 py-1 rounded-lg surface-card border border-theme font-semibold shrink-0">/8ball Frage</button>
+            <button type="button" data-cmd="/ship " class="slash-chip px-2.5 py-1 rounded-lg surface-card border border-theme font-semibold shrink-0">/ship Name1 Name2</button>
+            <button type="button" data-cmd="/shrug" class="slash-chip px-2.5 py-1 rounded-lg surface-card border border-theme font-semibold shrink-0">/shrug</button>
+          </div>
+
+          <!-- Soundboard Drawer (#7) -->
+          <div id="soundboard-panel" class="hidden surface-card border-t border-theme p-3 space-y-2 shrink-0">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-extrabold text-accent">🔊 Meme-Soundboard (0 KB Egress • live im Chat abspielbar)</span>
+              <button type="button" id="btn-close-soundboard" class="text-xs px-2.5 py-1 rounded-lg surface-elevated border border-theme font-bold">✕</button>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <button type="button" data-sound="vine_boom" class="sound-btn px-3 py-2.5 rounded-xl surface-elevated border border-theme hover:border-indigo-400 text-xs font-bold active:scale-95 transition">💥 Vine Boom</button>
+              <button type="button" data-sound="bruh" class="sound-btn px-3 py-2.5 rounded-xl surface-elevated border border-theme hover:border-indigo-400 text-xs font-bold active:scale-95 transition">🗿 Bruh</button>
+              <button type="button" data-sound="airhorn" class="sound-btn px-3 py-2.5 rounded-xl surface-elevated border border-theme hover:border-indigo-400 text-xs font-bold active:scale-95 transition">📯 Airhorn</button>
+              <button type="button" data-sound="rizz" class="sound-btn px-3 py-2.5 rounded-xl surface-elevated border border-theme hover:border-indigo-400 text-xs font-bold active:scale-95 transition">😏 Rizz</button>
+              <button type="button" data-sound="sad_trombone" class="sound-btn px-3 py-2.5 rounded-xl surface-elevated border border-theme hover:border-indigo-400 text-xs font-bold active:scale-95 transition">🎺 Sad Trombone</button>
+              <button type="button" data-sound="oof" class="sound-btn px-3 py-2.5 rounded-xl surface-elevated border border-theme hover:border-indigo-400 text-xs font-bold active:scale-95 transition">💀 Oof</button>
+              <button type="button" data-sound="applause" class="sound-btn px-3 py-2.5 rounded-xl surface-elevated border border-theme hover:border-indigo-400 text-xs font-bold active:scale-95 transition">👏 Fanfare</button>
+              <button type="button" data-sound="suspense" class="sound-btn px-3 py-2.5 rounded-xl surface-elevated border border-theme hover:border-indigo-400 text-xs font-bold active:scale-95 transition">😱 Dun-Dun-Dun</button>
+            </div>
           </div>
 
           <!-- Discord-Style GIF & Sticker Picker -->
@@ -326,10 +368,13 @@
               <!-- Versteckter Datei-Input für Fotos (iPad Galerie & Kamera) -->
               <input id="photo-input" type="file" accept="image/*" class="hidden" />
               <button type="button" id="btn-upload-photo" class="text-xs font-semibold px-3 py-2 rounded-xl surface-elevated border border-theme active:scale-95 transition shrink-0">📷 Foto</button>
+              <button type="button" id="btn-open-meme" class="text-xs font-semibold px-3 py-2 rounded-xl surface-elevated border border-theme active:scale-95 transition shrink-0">🖼️ Meme</button>
               <button type="button" id="btn-open-stickers" class="text-xs font-semibold px-3 py-2 rounded-xl surface-elevated border border-theme active:scale-95 transition shrink-0">🎞️ GIFs</button>
               <button type="button" id="btn-open-doodle" class="text-xs font-semibold px-3 py-2 rounded-xl surface-elevated border border-theme active:scale-95 transition shrink-0">✏️ Malen</button>
+              <button type="button" id="btn-open-soundboard" class="text-xs font-semibold px-3 py-2 rounded-xl surface-elevated border border-theme active:scale-95 transition shrink-0">🔊 Sounds</button>
               <button type="button" id="btn-icebreaker" class="text-xs font-semibold px-3 py-2 rounded-xl surface-elevated border border-theme active:scale-95 transition shrink-0">🎲 Frage</button>
               <button type="button" id="btn-add-icebreaker" class="text-xs font-semibold px-2.5 py-2 rounded-xl surface-elevated border border-theme active:scale-95 transition shrink-0" title="Eigene Zufallsfrage hinzufügen">＋</button>
+              <button type="button" id="btn-open-chat-search" class="text-xs font-semibold px-2.5 py-2 rounded-xl surface-elevated border border-theme active:scale-95 transition shrink-0" title="Chat durchsuchen">🔍</button>
               <div class="flex items-center gap-1.5 ml-auto shrink-0">
                 <span class="text-xs text-muted">🤫</span>
                 <select id="whisper-select" class="text-xs font-semibold px-2.5 py-2 rounded-xl surface-elevated border border-theme max-w-[155px]">
@@ -339,7 +384,7 @@
             </div>
 
             <div class="flex items-center gap-2">
-              <input id="chat-input" type="text" autocomplete="off" maxlength="1000" placeholder="Nachricht schreiben..." class="input-field flex-1 rounded-2xl px-4 py-3 text-[15px]" />
+              <input id="chat-input" type="text" autocomplete="off" maxlength="1000" placeholder="Nachricht schreiben... (tippe / für Befehle)" class="input-field flex-1 rounded-2xl px-4 py-3 text-[15px]" />
               <button id="btn-send" type="submit" class="px-5 py-3 rounded-2xl font-bold text-sm btn-accent active:scale-95 transition shadow shrink-0">Senden</button>
             </div>
           </form>
@@ -658,6 +703,46 @@
     </div>
   </div>
 
-  <script src="app.js?v=20"></script>
+  <!-- ==================== MEME-GENERATOR & FOTO-FILTER MODAL (#4) ==================== -->
+  <div id="meme-modal" class="hidden fixed inset-0 z-[8650] bg-black/80 flex items-center justify-center p-3 sm:p-5">
+    <div class="surface-card border border-theme rounded-3xl w-full max-w-xl max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl">
+      <div class="px-5 py-3.5 border-b border-theme flex items-center justify-between gap-2">
+        <div>
+          <h2 class="text-base font-extrabold">🖼️ Meme-Generator & Foto-Filter</h2>
+          <p class="text-[11px] text-muted">Foto wählen, Meme-Text & Filter drauf — winzig komprimiert in den Chat</p>
+        </div>
+        <button type="button" id="btn-close-meme" class="w-9 h-9 rounded-xl surface-elevated border border-theme font-bold">✕</button>
+      </div>
+
+      <div class="p-4 overflow-y-auto space-y-3 flex-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <input id="meme-file-input" type="file" accept="image/*" class="hidden" />
+          <button type="button" id="btn-pick-meme-photo" class="px-3.5 py-2 rounded-xl btn-accent text-xs font-bold active:scale-95 transition">📷 Foto auswählen</button>
+          <select id="meme-filter" class="input-field rounded-xl px-3 py-2 text-xs font-semibold">
+            <option value="none">🎨 Filter: Normal</option>
+            <option value="bw">🖤 Schwarz-Weiß</option>
+            <option value="deepfry">🔥 Deepfry</option>
+            <option value="vintage">🎞️ Vintage</option>
+            <option value="invert">👾 Negativ</option>
+          </select>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <input id="meme-top-text" type="text" maxlength="70" placeholder="Text OBEN (z. B. WENN DER LEHRER SAGT...)" class="input-field rounded-xl px-3.5 py-2 text-xs font-bold uppercase" />
+          <input id="meme-bottom-text" type="text" maxlength="70" placeholder="Text UNTEN (z. B. ...HOLT EIN BLATT RAUS)" class="input-field rounded-xl px-3.5 py-2 text-xs font-bold uppercase" />
+        </div>
+
+        <div class="rounded-2xl border border-theme bg-black/40 p-2 flex items-center justify-center min-h-[220px]">
+          <canvas id="meme-canvas" width="600" height="400" class="max-w-full max-h-[340px] rounded-xl object-contain"></canvas>
+        </div>
+      </div>
+
+      <div class="px-4 py-3 border-t border-theme flex items-center justify-end gap-2">
+        <button type="button" id="btn-send-meme" class="px-5 py-2.5 rounded-xl text-sm font-bold btn-accent active:scale-95 transition">🚀 Meme in Chat senden</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=21"></script>
 </body>
 </html>

@@ -373,6 +373,81 @@ function playNotificationSound() {
 }
 
 // ============================================================
+// MEME-SOUNDBOARD (#7 — 0 KB EGRESS VIA WEB AUDIO API)
+// ============================================================
+const SOUNDBOARD_SOUNDS = {
+  vine_boom: { label: "💥 Vine Boom" },
+  bruh: { label: "🗿 Bruh" },
+  airhorn: { label: "📯 Airhorn" },
+  rizz: { label: "😏 Rizz" },
+  sad_trombone: { label: "🎺 Sad Trombone" },
+  oof: { label: "💀 Oof" },
+  applause: { label: "👏 Fanfare" },
+  suspense: { label: "😱 Dun-Dun-Dun" },
+};
+
+window.playMemeSound = function (soundId, forcePlay = false) {
+  if (panicActive || (!forcePlay && !soundEnabled)) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    const tone = (type, freqStart, freqEnd, start, dur, vol = 0.2) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freqStart, now + start);
+      if (freqEnd && freqEnd !== freqStart) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + start + dur);
+      }
+      gain.gain.setValueAtTime(0.001, now + start);
+      gain.gain.linearRampToValueAtTime(vol, now + start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + start);
+      osc.stop(now + start + dur + 0.02);
+    };
+
+    if (soundId === "vine_boom") {
+      tone("sine", 140, 32, 0, 0.75, 0.45);
+      tone("triangle", 85, 28, 0, 0.55, 0.3);
+    } else if (soundId === "bruh") {
+      tone("sawtooth", 145, 92, 0, 0.42, 0.16);
+      tone("triangle", 110, 74, 0.02, 0.4, 0.18);
+    } else if (soundId === "airhorn") {
+      [0, 0.14, 0.28].forEach((t, i) => {
+        const d = i === 2 ? 0.45 : 0.11;
+        tone("sawtooth", 440, 445, t, d, 0.14);
+        tone("sawtooth", 554, 560, t, d, 0.12);
+        tone("sawtooth", 659, 665, t, d, 0.1);
+      });
+    } else if (soundId === "rizz") {
+      [261.6, 329.6, 392, 493.9, 587.3].forEach((f, idx) => {
+        tone("sine", f, f * 1.01, idx * 0.06, 0.55, 0.13);
+      });
+    } else if (soundId === "sad_trombone") {
+      tone("sawtooth", 311.1, 305, 0, 0.26, 0.13);
+      tone("sawtooth", 293.7, 288, 0.28, 0.26, 0.13);
+      tone("sawtooth", 277.2, 272, 0.56, 0.26, 0.13);
+      tone("sawtooth", 261.6, 238, 0.84, 0.58, 0.14);
+    } else if (soundId === "oof") {
+      tone("square", 290, 120, 0, 0.18, 0.15);
+      tone("triangle", 180, 75, 0.04, 0.22, 0.2);
+    } else if (soundId === "applause") {
+      [523.3, 659.3, 784, 1046.5].forEach((f, idx) => {
+        tone("triangle", f, f, idx * 0.09, idx === 3 ? 0.45 : 0.12, 0.16);
+      });
+    } else if (soundId === "suspense") {
+      tone("sawtooth", 196, 196, 0, 0.22, 0.18);
+      tone("sawtooth", 185, 185, 0.26, 0.22, 0.18);
+      tone("sawtooth", 155.6, 146, 0.52, 0.65, 0.22);
+    }
+  } catch (_) {}
+};
+
+// ============================================================
 // THEME, SOUND & PANIK-MODUS
 // ============================================================
 function applyTheme(theme) {
@@ -733,6 +808,13 @@ function applySettingRow(row) {
   if (row.key === "admin_announcement") settings.admin_announcement = row.value || "";
   if (row.key === "photos_disabled") settings.photos_disabled = row.value === "true";
   if (row.key === "gifs_disabled") settings.gifs_disabled = row.value === "true";
+  if (row.key === "pinned_message") {
+    try {
+      settings.pinned_message = row.value ? JSON.parse(row.value) : null;
+    } catch (_) {
+      settings.pinned_message = null;
+    }
+  }
   if (row.key === "untis_timetable_cache") {
     try {
       const parsed = JSON.parse(row.value);
@@ -748,6 +830,20 @@ function applySettingRow(row) {
 
 function renderSettingsUI() {
   document.getElementById("homework-text").textContent = settings.homework_ticker || "Keine Hausaufgaben eingetragen.";
+
+  // Angepinnte Nachricht (#8)
+  const pinBar = document.getElementById("pinned-message-bar");
+  const pinJump = document.getElementById("btn-jump-pinned");
+  const pinUnpin = document.getElementById("btn-unpin-message");
+  if (pinBar && pinJump) {
+    if (settings.pinned_message && settings.pinned_message.text) {
+      pinJump.textContent = `${settings.pinned_message.sender || ""}: ${settings.pinned_message.text}`;
+      pinBar.classList.remove("hidden");
+      if (pinUnpin) pinUnpin.classList.toggle("hidden", !currentProfile?.is_admin);
+    } else {
+      pinBar.classList.add("hidden");
+    }
+  }
 
   // Globale Admin-Durchsage
   const annBanner = document.getElementById("admin-announcement-banner");
@@ -1049,14 +1145,45 @@ window.mentionUser = function (name) {
   input.focus();
 };
 
+window.adminPinMessage = async function (msgId) {
+  if (!currentProfile?.is_admin) return;
+  const msg = messages.find((m) => m.id === msgId);
+  if (!msg) return;
+  const text = (msg.content || (msg.media_url ? "📷 Foto/GIF" : "")).slice(0, 180);
+  const payload = { id: msg.id, sender: msg.sender_name || "Anonym", text };
+  const { error } = await sb.from("app_settings").upsert({
+    key: "pinned_message",
+    value: JSON.stringify(payload),
+    updated_at: new Date().toISOString(),
+  });
+  if (error) return alert("Fehler beim Anpinnen: " + error.message);
+  settings.pinned_message = payload;
+  renderSettingsUI();
+};
+
+window.adminUnpinMessage = async function () {
+  if (!currentProfile?.is_admin) return;
+  const { error } = await sb.from("app_settings").upsert({
+    key: "pinned_message",
+    value: "",
+    updated_at: new Date().toISOString(),
+  });
+  if (error) return alert("Fehler: " + error.message);
+  settings.pinned_message = null;
+  renderSettingsUI();
+};
+
 function buildMessageNode(m) {
   const isOwn = m.user_id === currentUser.id;
   const isWhisper = Boolean(m.whisper_to_id);
   const mentionsMe = !isOwn && isMentioningMe(m.content);
+  const soundMatch = typeof m.content === "string" ? m.content.match(/^\[SOUND:([a-z_]+)\]$/) : null;
+  const soundEntry = soundMatch ? SOUNDBOARD_SOUNDS[soundMatch[1]] : null;
 
   const el = document.createElement("div");
   el.id = `msg-${m.id}`;
   el.dataset.created = m.created_at;
+  el.dataset.search = `${m.sender_name || ""} ${soundEntry ? soundEntry.label : m.content || ""}`.toLowerCase();
   el.className = [
     "msg-card p-3.5 max-w-[85%] sm:max-w-xl",
     isOwn ? "ml-auto msg-own" : "mr-auto",
@@ -1085,9 +1212,22 @@ function buildMessageNode(m) {
     ? `<img src="${escapeHtml(m.media_url)}" alt="Foto/Sticker" onclick="openPhotoLightbox(this.src)" class="mt-2 max-h-60 rounded-xl object-contain bg-black/20 cursor-pointer" loading="lazy" />`
     : "";
 
+  const pinBtn = currentProfile?.is_admin && !isWhisper
+    ? `<button onclick="adminPinMessage('${m.id}')" class="text-xs text-muted hover:text-amber-400 p-1" title="Oben anpinnen">📌</button>`
+    : "";
+
   const deleteBtn = currentProfile?.is_admin || isOwn
     ? `<button onclick="deleteMessage('${m.id}')" class="text-xs text-muted hover:text-red-400 p-1" title="Löschen">🗑️</button>`
     : "";
+
+  const contentHtml = soundEntry
+    ? `<button type="button" onclick="playMemeSound('${soundMatch[1]}', true)" class="mt-1 inline-flex items-center gap-2 px-3.5 py-2 rounded-xl surface-elevated border border-theme hover:border-indigo-400 text-xs font-extrabold active:scale-95 transition">
+         <span>🔊 ${escapeHtml(soundEntry.label)}</span>
+         <span class="px-1.5 py-0.5 rounded-md btn-accent text-[10px]">▶ Play</span>
+       </button>`
+    : m.content
+      ? `<div class="text-[15px] leading-snug whitespace-pre-wrap break-words">${formatMessageWithMentions(m.content)}</div>`
+      : "";
 
   el.innerHTML = `
     <div class="flex items-center justify-between gap-2 mb-1.5">
@@ -1100,11 +1240,12 @@ function buildMessageNode(m) {
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
         <button onclick="startReply('${m.id}')" class="text-xs text-muted hover:text-white p-1" title="Antworten">↩️</button>
+        ${pinBtn}
         ${deleteBtn}
       </div>
     </div>
     ${replyHtml}
-    ${m.content ? `<div class="text-[15px] leading-snug whitespace-pre-wrap break-words">${formatMessageWithMentions(m.content)}</div>` : ""}
+    ${contentHtml}
     ${mediaHtml}
     <div id="reactions-${m.id}" class="flex items-center flex-wrap gap-1.5 mt-2.5">${buildReactionsHtml(m.id)}</div>
   `;
@@ -1885,6 +2026,171 @@ function initDoodleCanvas() {
 }
 
 // ============================================================
+// MEME-GENERATOR & FOTO-FILTER (#4 — ULTRA-WENIG EGRESS)
+// ============================================================
+let memeInitialized = false;
+function initMemeGenerator() {
+  if (memeInitialized) return;
+  const modal = document.getElementById("meme-modal");
+  const canvas = document.getElementById("meme-canvas");
+  const fileInput = document.getElementById("meme-file-input");
+  const topInput = document.getElementById("meme-top-text");
+  const bottomInput = document.getElementById("meme-bottom-text");
+  const filterSelect = document.getElementById("meme-filter");
+  if (!modal || !canvas || !fileInput) return;
+  memeInitialized = true;
+
+  const ctx = canvas.getContext("2d");
+  let loadedImg = null;
+
+  function drawPlaceholder() {
+    canvas.width = 600;
+    canvas.height = 360;
+    ctx.fillStyle = "#18181b";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#a1a1aa";
+    ctx.font = "bold 20px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("📷 Wähle oben ein Foto aus", canvas.width / 2, canvas.height / 2);
+  }
+
+  function wrapLines(text, maxWidth) {
+    const words = text.split(/\s+/);
+    const lines = [];
+    let current = "";
+    for (const w of words) {
+      const test = current ? `${current} ${w}` : w;
+      if (ctx.measureText(test).width > maxWidth && current) {
+        lines.push(current);
+        current = w;
+      } else {
+        current = test;
+      }
+    }
+    if (current) lines.push(current);
+    return lines;
+  }
+
+  function drawMemeText(text, isTop) {
+    const clean = text.trim().toUpperCase();
+    if (!clean) return;
+    const fontSize = Math.max(24, Math.round(canvas.width / 12));
+    ctx.font = `900 ${fontSize}px Impact, "Arial Black", sans-serif`;
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#ffffff";
+    ctx.strokeStyle = "#000000";
+    ctx.lineWidth = Math.max(4, Math.round(fontSize / 7));
+    ctx.lineJoin = "round";
+
+    const lines = wrapLines(clean, canvas.width - 36);
+    const lineHeight = fontSize * 1.12;
+    if (isTop) {
+      ctx.textBaseline = "top";
+      lines.forEach((line, i) => {
+        const y = 14 + i * lineHeight;
+        ctx.strokeText(line, canvas.width / 2, y);
+        ctx.fillText(line, canvas.width / 2, y);
+      });
+    } else {
+      ctx.textBaseline = "bottom";
+      lines.reverse().forEach((line, i) => {
+        const y = canvas.height - 14 - i * lineHeight;
+        ctx.strokeText(line, canvas.width / 2, y);
+        ctx.fillText(line, canvas.width / 2, y);
+      });
+    }
+  }
+
+  function renderMemePreview() {
+    if (!loadedImg) return drawPlaceholder();
+    const maxW = 600;
+    const maxH = 520;
+    let w = loadedImg.naturalWidth || loadedImg.width;
+    let h = loadedImg.naturalHeight || loadedImg.height;
+    const ratio = Math.min(maxW / w, maxH / h, 1);
+    w = Math.round(w * ratio);
+    h = Math.round(h * ratio);
+    canvas.width = w;
+    canvas.height = h;
+
+    const filterMap = {
+      none: "none",
+      bw: "grayscale(100%) contrast(120%)",
+      deepfry: "saturate(320%) contrast(210%) brightness(115%)",
+      vintage: "sepia(75%) contrast(110%) brightness(95%)",
+      invert: "invert(100%)",
+    };
+    ctx.save();
+    ctx.filter = filterMap[filterSelect?.value || "none"] || "none";
+    ctx.drawImage(loadedImg, 0, 0, w, h);
+    ctx.restore();
+
+    drawMemeText(topInput?.value || "", true);
+    drawMemeText(bottomInput?.value || "", false);
+  }
+
+  drawPlaceholder();
+
+  document.getElementById("btn-open-meme")?.addEventListener("click", () => {
+    if (isCurrentUserMuted()) return alert("Du bist aktuell im Timeout oder gesperrt.");
+    if (settings.chat_frozen && !currentProfile.is_admin) return alert("Der Chat ist aktuell gesperrt.");
+    if (settings.photos_disabled && !currentProfile.is_admin) return alert("📷 Foto-/Meme-Uploads sind aktuell vom Admin deaktiviert.");
+    modal.classList.remove("hidden");
+  });
+
+  document.getElementById("btn-close-meme")?.addEventListener("click", () => modal.classList.add("hidden"));
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) modal.classList.add("hidden");
+  });
+
+  document.getElementById("btn-pick-meme-photo")?.addEventListener("click", () => fileInput.click());
+
+  fileInput.addEventListener("change", () => {
+    const file = fileInput.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        loadedImg = img;
+        renderMemePreview();
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+
+  topInput?.addEventListener("input", renderMemePreview);
+  bottomInput?.addEventListener("input", renderMemePreview);
+  filterSelect?.addEventListener("change", renderMemePreview);
+
+  document.getElementById("btn-send-meme")?.addEventListener("click", async () => {
+    if (!loadedImg) return alert("Bitte wähle zuerst ein Foto aus! 📷");
+    const btn = document.getElementById("btn-send-meme");
+    btn.disabled = true;
+    btn.textContent = "⏳ Sende...";
+    try {
+      let dataUrl = canvas.toDataURL("image/webp", 0.65);
+      if (!dataUrl.startsWith("data:image/webp") || dataUrl.length > 78000) {
+        dataUrl = canvas.toDataURL("image/jpeg", 0.62);
+      }
+      await sendChatMessage({ content: "", mediaUrl: dataUrl });
+      loadedImg = null;
+      fileInput.value = "";
+      if (topInput) topInput.value = "";
+      if (bottomInput) bottomInput.value = "";
+      if (filterSelect) filterSelect.value = "none";
+      drawPlaceholder();
+      modal.classList.add("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "🚀 Meme in Chat senden";
+    }
+  });
+}
+
+// ============================================================
 // RANKINGS (MIT AUTOMATISCHER ÄHNLICHKEITS-ZUSAMMENFASSUNG), UMFRAGEN & BEICHTSTUHL
 // ============================================================
 function normalizeNomineeKey(raw) {
@@ -2525,7 +2831,9 @@ function setupRealtime() {
         if (messages.length > 100) messages.shift();
         appendMessageDom(msg, msg.user_id === currentUser.id);
         if (msg.user_id !== currentUser.id) {
-          if (isMentioningMe(msg.content)) playMentionSound();
+          const snd = typeof msg.content === "string" ? msg.content.match(/^\[SOUND:([a-z_]+)\]$/) : null;
+          if (snd && SOUNDBOARD_SOUNDS[snd[1]]) playMemeSound(snd[1]);
+          else if (isMentioningMe(msg.content)) playMentionSound();
           else playNotificationSound();
         }
       }
@@ -3018,20 +3326,101 @@ function bindAppListeners() {
   });
 
   const chatInput = document.getElementById("chat-input");
+  const slashBar = document.getElementById("slash-cmd-bar");
+
+  function parseSlashCommand(raw) {
+    if (!raw.startsWith("/")) return null;
+    const parts = raw.trim().split(/\s+/);
+    const cmd = parts[0].toLowerCase();
+    const rest = raw.trim().slice(parts[0].length).trim();
+
+    if (cmd === "/würfel" || cmd === "/wuerfel" || cmd === "/roll") {
+      const max = Math.min(1000, Math.max(2, parseInt(rest, 10) || 6));
+      const roll = Math.floor(Math.random() * max) + 1;
+      return { content: `🎲 Würfel (1–${max}): **${roll}**!`, isIcebreaker: true };
+    }
+    if (cmd === "/münze" || cmd === "/muenze" || cmd === "/coin") {
+      const res = Math.random() < 0.5 ? "🪙 Kopf!" : "🪙 Zahl!";
+      return { content: `Münzwurf: ${res}`, isIcebreaker: true };
+    }
+    if (cmd === "/8ball") {
+      const answers = [
+        "Ja, 100%! 🔥",
+        "Auf jeden Fall! ✅",
+        "Sieht gut aus 😎",
+        "Frag später nochmal 🤔",
+        "Eher nicht... 😬",
+        "Niemals 💀",
+        "Besser nicht drauf wetten 📉",
+        "Absolut legendäre Idee 🚀",
+      ];
+      const pick = answers[Math.floor(Math.random() * answers.length)];
+      const q = rest ? `„${rest}“ → ` : "";
+      return { content: `🎱 Magische 8-Ball: ${q}${pick}`, isIcebreaker: true };
+    }
+    if (cmd === "/ship") {
+      const names = rest.split(/\s+/).filter(Boolean);
+      if (names.length < 2) {
+        alert("Benutzung: /ship Name1 Name2");
+        return { cancel: true };
+      }
+      const n1 = names[0];
+      const n2 = names.slice(1).join(" ");
+      // Deterministischer Hash pro Paar, damit dasselbe Paar immer denselben Score bekommt!
+      const pairKey = [n1.toLowerCase(), n2.toLowerCase()].sort().join("+");
+      let hash = 0;
+      for (let i = 0; i < pairKey.length; i++) hash = (hash * 31 + pairKey.charCodeAt(i)) % 101;
+      const bar = "❤️".repeat(Math.max(1, Math.round(hash / 20))) + "🖤".repeat(5 - Math.max(1, Math.round(hash / 20)));
+      return { content: `💘 Ship-Meter: ${n1} + ${n2} = ${hash}% ${bar}`, isIcebreaker: true };
+    }
+    if (cmd === "/shrug") {
+      return { content: rest ? `${rest} ¯\\_(ツ)_/¯` : "¯\\_(ツ)_/¯", isIcebreaker: false };
+    }
+    if (cmd === "/help" || cmd === "/befehle") {
+      alert("🤖 Slash-Commands:\n• /würfel (oder /würfel 20)\n• /münze\n• /8ball <Frage>\n• /ship <Name1> <Name2>\n• /shrug");
+      return { cancel: true };
+    }
+    return null;
+  }
+
   chatInput.addEventListener("input", () => {
     updateTypingPresence(true);
     clearTimeout(typingTimeout);
     typingTimeout = setTimeout(() => updateTypingPresence(false), 2000);
+    if (slashBar) {
+      slashBar.classList.toggle("hidden", !chatInput.value.startsWith("/"));
+    }
+  });
+
+  document.querySelectorAll(".slash-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const cmd = chip.dataset.cmd || "";
+      chatInput.value = cmd;
+      chatInput.focus();
+      if (!cmd.endsWith(" ")) {
+        slashBar?.classList.add("hidden");
+        document.getElementById("chat-form").requestSubmit();
+      }
+    });
   });
 
   document.getElementById("chat-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const text = chatInput.value.trim();
     if (!text && !pendingPhotoDataUrl) return;
+    slashBar?.classList.add("hidden");
+
+    const slash = parseSlashCommand(text);
+    if (slash?.cancel) return;
+
     const photoToSend = pendingPhotoDataUrl;
     chatInput.value = "";
     window.scrollTo(0, 0);
-    await sendChatMessage({ content: text, mediaUrl: photoToSend });
+    if (slash) {
+      await sendChatMessage({ content: slash.content, isIcebreaker: slash.isIcebreaker });
+    } else {
+      await sendChatMessage({ content: text, mediaUrl: photoToSend });
+    }
     scrollChatToBottom();
   });
 
@@ -3413,8 +3802,81 @@ function bindAppListeners() {
     }
   });
 
-  // Zeichenbrett / Doodle Canvas initialisieren
+  // Soundboard Drawer (#7)
+  const soundPanel = document.getElementById("soundboard-panel");
+  document.getElementById("btn-open-soundboard")?.addEventListener("click", () => {
+    soundPanel?.classList.toggle("hidden");
+  });
+  document.getElementById("btn-close-soundboard")?.addEventListener("click", () => {
+    soundPanel?.classList.add("hidden");
+  });
+  document.querySelectorAll(".sound-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const soundId = btn.dataset.sound;
+      if (!soundId || !SOUNDBOARD_SOUNDS[soundId]) return;
+      playMemeSound(soundId, true);
+      soundPanel?.classList.add("hidden");
+      await sendChatMessage({ content: `[SOUND:${soundId}]` });
+      scrollChatToBottom();
+    });
+  });
+
+  // Chat-Suche (#8 — 0 Egress, rein lokal im DOM)
+  const searchBar = document.getElementById("chat-search-bar");
+  const searchInput = document.getElementById("chat-search-input");
+  const searchCount = document.getElementById("chat-search-count");
+
+  function applyChatSearchFilter() {
+    const q = (searchInput?.value || "").trim().toLowerCase();
+    const cards = document.querySelectorAll("#messages-container .msg-card");
+    let matches = 0;
+    cards.forEach((card) => {
+      const hay = card.dataset.search || card.textContent.toLowerCase();
+      const show = !q || hay.includes(q);
+      card.classList.toggle("hidden", !show);
+      if (show) matches++;
+    });
+    if (searchCount) {
+      searchCount.textContent = q ? `${matches} Treffer` : "";
+    }
+  }
+
+  document.getElementById("btn-open-chat-search")?.addEventListener("click", () => {
+    if (!searchBar) return;
+    const willOpen = searchBar.classList.contains("hidden");
+    searchBar.classList.toggle("hidden", !willOpen);
+    if (willOpen) {
+      searchInput?.focus();
+    } else {
+      if (searchInput) searchInput.value = "";
+      applyChatSearchFilter();
+    }
+  });
+  document.getElementById("btn-close-chat-search")?.addEventListener("click", () => {
+    searchBar?.classList.add("hidden");
+    if (searchInput) searchInput.value = "";
+    applyChatSearchFilter();
+  });
+  searchInput?.addEventListener("input", applyChatSearchFilter);
+
+  // Angepinnte Nachricht (#8)
+  document.getElementById("btn-jump-pinned")?.addEventListener("click", () => {
+    const pinId = settings.pinned_message?.id;
+    if (!pinId) return;
+    const el = document.getElementById(`msg-${pinId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.add("ring-2", "ring-amber-400");
+      setTimeout(() => el.classList.remove("ring-2", "ring-amber-400"), 1800);
+    } else {
+      alert(`📌 Angepinnte Nachricht von ${settings.pinned_message.sender}:\n\n${settings.pinned_message.text}`);
+    }
+  });
+  document.getElementById("btn-unpin-message")?.addEventListener("click", adminUnpinMessage);
+
+  // Zeichenbrett / Doodle Canvas & Meme-Generator initialisieren
   initDoodleCanvas();
+  initMemeGenerator();
 }
 
 // ============================================================
