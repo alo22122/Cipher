@@ -958,7 +958,8 @@ function renderMessages(scrollToBottom = false) {
   const cutoff = Date.now() - 24 * 60 * 60 * 1000;
   const visibleMsgs = messages.filter((m) => new Date(m.created_at).getTime() >= cutoff);
 
-  const wasNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 120;
+  const prevScrollTop = container.scrollTop;
+  const wasNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 220;
 
   let html = `<div class="text-center text-xs text-muted py-2">⏳ Selbstzerstörender Chat: Nachrichten verschwinden nach 24 Stunden.</div>`;
 
@@ -1027,9 +1028,10 @@ function renderMessages(scrollToBottom = false) {
   }
 
   container.innerHTML = html;
-  if (scrollToBottom || wasNearBottom) {
-    container.scrollTop = container.scrollHeight;
-  }
+  const shouldScrollBottom = scrollToBottom || wasNearBottom;
+  requestAnimationFrame(() => {
+    container.scrollTop = shouldScrollBottom ? container.scrollHeight : prevScrollTop;
+  });
 }
 
 window.openPhotoLightbox = function (src) {
@@ -1201,8 +1203,8 @@ async function sendChatMessage({ content = "", mediaUrl = null, isIcebreaker = f
     alert("Der Chat ist aktuell gesperrt.");
     return;
   }
-  if (containsNsfw(content) || (mediaUrl && !mediaUrl.startsWith("data:") && containsNsfw(mediaUrl))) {
-    alert("🛡️ Jugendschutz-Filter: NSFW-Inhalte sind in Cipher blockiert.");
+  if (mediaUrl && !mediaUrl.startsWith("data:") && containsNsfw(mediaUrl)) {
+    alert("🛡️ Jugendschutz-Filter: NSFW-GIFs/-Sticker sind in Cipher blockiert.");
     return;
   }
   if (mediaUrl && mediaUrl.startsWith("data:") && settings.photos_disabled && !currentProfile.is_admin) {
@@ -2066,7 +2068,7 @@ function setupRealtime() {
       if (!messages.some((m) => m.id === msg.id)) {
         messages.push(msg);
         if (messages.length > 100) messages.shift();
-        renderMessages(false);
+        renderMessages(msg.user_id === currentUser.id);
         if (msg.user_id !== currentUser.id) playNotificationSound();
       }
     })
@@ -2632,7 +2634,6 @@ function bindAppListeners() {
   document.getElementById("btn-add-icebreaker").addEventListener("click", async () => {
     const q = prompt("Gib eine neue Zufallsfrage für die Klasse ein:");
     if (!q || !q.trim()) return;
-    if (containsNsfw(q)) return alert("🛡️ Jugendschutz-Filter: NSFW-Fragen sind nicht erlaubt.");
     const { error } = await sb.from("icebreakers").insert({ question: q.trim(), created_by: currentUser.id });
     if (error) alert(error.message);
     else alert("Frage wurde zur Datenbank hinzugefügt!");
@@ -2642,9 +2643,6 @@ function bindAppListeners() {
     const q = document.getElementById("poll-question").value.trim();
     const rawOpts = document.getElementById("poll-options").value.split(",").map((s) => s.trim()).filter(Boolean);
     if (!q || rawOpts.length < 2) return alert("Bitte gib eine Frage und mindestens 2 Optionen (mit Komma getrennt) ein.");
-    if (containsNsfw(q) || rawOpts.some((o) => containsNsfw(o))) {
-      return alert("🛡️ Jugendschutz-Filter: NSFW-Inhalte sind in Umfragen nicht erlaubt.");
-    }
 
     const { error } = await sb.from("polls").insert({
       question: q,
@@ -2663,7 +2661,6 @@ function bindAppListeners() {
     const box = document.getElementById("confession-input");
     const content = box.value.trim();
     if (!content) return;
-    if (containsNsfw(content)) return alert("🛡️ Jugendschutz-Filter: NSFW-Inhalte sind nicht erlaubt.");
     const { error } = await sb.from("confessions").insert({ user_id: currentUser.id, content });
     if (error) alert(error.message);
     else box.value = "";
