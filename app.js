@@ -924,7 +924,7 @@ async function ensureQuotesLoaded() {
   if (loadedTabs.quotes) return;
   const { data: qData } = await sb
     .from("quotes")
-    .select("id,user_id,author_name,quote_text,said_by,context,created_at")
+    .select("id,user_id,submitted_by_name,quote_text,said_by,context,created_at")
     .order("created_at", { ascending: false })
     .limit(60);
   quotes = qData || [];
@@ -1719,7 +1719,7 @@ function renderQuotes() {
             <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
               <span class="font-bold text-indigo-300">— ${escapeHtml(q.said_by)}</span>
               ${q.context ? `<span class="px-2 py-0.5 rounded-md surface-elevated border border-theme text-[11px]">${escapeHtml(q.context)}</span>` : ""}
-              <span class="text-[11px]">• von ${escapeHtml(q.author_name || "Anonym")} • ${formatTime(q.created_at)}</span>
+              <span class="text-[11px]">• von ${escapeHtml(q.submitted_by_name || "Anonym")} • ${formatTime(q.created_at)}</span>
             </div>
           </div>
           ${canDelete ? `<button onclick="deleteQuote('${q.id}')" class="text-xs px-2 py-1 rounded-lg surface-elevated border border-theme text-red-400 shrink-0" title="Löschen">🗑️</button>` : ""}
@@ -3250,12 +3250,12 @@ function bindAppListeners() {
       .from("quotes")
       .insert({
         user_id: currentUser.id,
-        author_name: getCurrentDisplayName(),
+        submitted_by_name: getCurrentDisplayName(),
         quote_text,
         said_by,
-        context: context || null,
+        context: context || "",
       })
-      .select("id,user_id,author_name,quote_text,said_by,context,created_at")
+      .select("id,user_id,submitted_by_name,quote_text,said_by,context,created_at")
       .single();
 
     if (error) return alert("Zitat konnte nicht gespeichert werden: " + error.message);
