@@ -727,6 +727,8 @@ function applySettingRow(row) {
   if (row.key === "slow_mode_seconds") settings.slow_mode_seconds = parseInt(row.value, 10) || 0;
   if (row.key === "giphy_api_key") settings.giphy_api_key = row.value || "";
   if (row.key === "admin_announcement") settings.admin_announcement = row.value || "";
+  if (row.key === "photos_disabled") settings.photos_disabled = row.value === "true";
+  if (row.key === "gifs_disabled") settings.gifs_disabled = row.value === "true";
   if (row.key === "untis_timetable_cache") {
     try {
       const parsed = JSON.parse(row.value);
@@ -758,7 +760,7 @@ function renderSettingsUI() {
     annInput.value = settings.admin_announcement || "";
   }
 
-  // Freeze-Button Text dynamisch aktualisieren
+  // Freeze / Fotos / GIFs Admin-Buttons dynamisch aktualisieren
   const freezeBtn = document.getElementById("admin-toggle-freeze");
   if (freezeBtn) {
     freezeBtn.textContent = settings.chat_frozen ? "🔓 Chat entsperren (GESPERRT)" : "🔒 Ganzen Chat sperren";
@@ -766,12 +768,47 @@ function renderSettingsUI() {
     freezeBtn.classList.toggle("bg-amber-600", !settings.chat_frozen);
   }
 
+  const photosBtn = document.getElementById("admin-toggle-photos");
+  if (photosBtn) {
+    photosBtn.textContent = settings.photos_disabled ? "📷 Fotos: AUS (gesperrt)" : "📷 Fotos: AN";
+    photosBtn.classList.toggle("bg-red-600", settings.photos_disabled);
+    photosBtn.classList.toggle("bg-purple-600", !settings.photos_disabled);
+  }
+
+  const gifsBtn = document.getElementById("admin-toggle-gifs");
+  if (gifsBtn) {
+    gifsBtn.textContent = settings.gifs_disabled ? "🎞️ GIFs: AUS (gesperrt)" : "🎞️ GIFs: AN";
+    gifsBtn.classList.toggle("bg-red-600", settings.gifs_disabled);
+    gifsBtn.classList.toggle("bg-indigo-600", !settings.gifs_disabled);
+  }
+
+  // Fotos/GIFs für Nicht-Admins sperren wenn deaktiviert
+  const isAdmin = Boolean(currentProfile?.is_admin);
+  const blockPhotos = settings.photos_disabled && !isAdmin;
+  const blockGifs = settings.gifs_disabled && !isAdmin;
+
+  ["btn-upload-photo", "btn-dm-photo", "btn-post-photo", "btn-upload-avatar"].forEach((id) => {
+    const b = document.getElementById(id);
+    if (b) {
+      b.disabled = blockPhotos;
+      b.classList.toggle("opacity-40", blockPhotos);
+    }
+  });
+  const openGifBtn = document.getElementById("btn-open-stickers");
+  if (openGifBtn) {
+    openGifBtn.disabled = blockGifs;
+    openGifBtn.classList.toggle("opacity-40", blockGifs);
+  }
+  if (blockGifs) document.getElementById("sticker-picker")?.classList.add("hidden");
+
   const banner = document.getElementById("chat-status-banner");
   const parts = [];
   const timeoutMin = getTimeoutRemainingMin();
   if (currentProfile?.is_banned) parts.push("🚫 Dein Account wurde vom Admin gesperrt.");
   else if (timeoutMin > 0) parts.push(`⏳ Du bist noch ${timeoutMin} Min. im Timeout und kannst aktuell nichts schreiben.`);
   if (settings.chat_frozen) parts.push("🔒 Der Chat ist aktuell vom Admin gesperrt.");
+  if (settings.photos_disabled) parts.push("📷 Fotos sind aktuell deaktiviert.");
+  if (settings.gifs_disabled) parts.push("🎞️ GIFs sind aktuell deaktiviert.");
   if (settings.slow_mode_seconds > 0) parts.push(`🐢 Slow-Mode aktiv: 1 Nachricht alle ${settings.slow_mode_seconds} Sekunden.`);
 
   if (parts.length > 0) {
@@ -1007,7 +1044,7 @@ function mapGiphyItems(list) {
       preview: g.images?.fixed_width_small?.url || g.images?.fixed_width?.url,
       sendUrl: g.images?.downsized_medium?.url || g.images?.original?.url,
     }))
-    .filter((x) => x.preview && x.sendUrl);
+    .filter((x) => x.preview && x.sendUrl && !containsNsfw(x.title));
 }
 
 async function loadGiphyCategory(cat) {
@@ -1024,8 +1061,8 @@ async function loadGiphyCategory(cat) {
   try {
     const q = GIPHY_CATEGORY_QUERIES[cat];
     const endpoint = q
-      ? `https://api.giphy.com/v1/gifs/search?api_key=${encodeURIComponent(settings.giphy_api_key)}&q=${encodeURIComponent(q)}&limit=24&rating=pg-13`
-      : `https://api.giphy.com/v1/gifs/trending?api_key=${encodeURIComponent(settings.giphy_api_key)}&limit=24&rating=pg-13`;
+      ? `https://api.giphy.com/v1/gifs/search?api_key=${encodeURIComponent(settings.giphy_api_key)}&q=${encodeURIComponent(q)}&limit=24&rating=g`
+      : `https://api.giphy.com/v1/gifs/trending?api_key=${encodeURIComponent(settings.giphy_api_key)}&limit=24&rating=g`;
     const res = await fetch(endpoint);
     const json = await res.json();
     giphyCategoryCache[cat] = mapGiphyItems(json.data);
@@ -1044,20 +1081,31 @@ function renderStickers() {
   let items = [];
   const q = gifSearchQuery.trim().toLowerCase();
 
+  if (q && containsNsfw(q)) {
+    if (statusEl) {
+      statusEl.textContent = "🛡️ NSFW-Filter: Dieser Suchbegriff ist in Cipher blockiert.";
+      statusEl.classList.remove("hidden");
+    }
+    grid.innerHTML = `<div class="col-span-full text-center text-xs text-red-400 font-bold py-6">🛡️ Jugendschutz-Filter: NSFW-GIFs sind nicht erlaubt.</div>`;
+    return;
+  }
+
   if (q) {
     const classMatches = stickers
-      .filter((s) => (s.title || "").toLowerCase().includes(q))
+      .filter((s) => (s.title || "").toLowerCase().includes(q) && !containsNsfw(s.title))
       .map((s) => ({ title: s.title, preview: s.url, sendUrl: s.url }));
 
     items = [...classMatches, ...liveGiphyResults];
     if (statusEl && liveGiphyResults.length > 0) {
-      statusEl.textContent = `🔍 Live-Ergebnisse für „${gifSearchQuery}“ (${items.length} GIFs)`;
+      statusEl.textContent = `🔍 Live-Ergebnisse für „${gifSearchQuery}“ (${items.length} SFW-GIFs)`;
       statusEl.classList.remove("hidden");
     }
   } else {
     if (statusEl && giphyCategoryCache[activeGifCategory]) statusEl.classList.add("hidden");
     if (activeGifCategory === "class") {
-      items = stickers.map((s) => ({ title: s.title, preview: s.url, sendUrl: s.url }));
+      items = stickers
+        .filter((s) => !containsNsfw(s.title) && !containsNsfw(s.url))
+        .map((s) => ({ title: s.title, preview: s.url, sendUrl: s.url }));
     } else {
       items = giphyCategoryCache[activeGifCategory] || [];
     }
@@ -1099,13 +1147,18 @@ async function searchLiveGiphy(query) {
     renderStickers();
     return;
   }
+  if (containsNsfw(query)) {
+    liveGiphyResults = [];
+    renderStickers();
+    return;
+  }
   const statusEl = document.getElementById("gif-search-status");
   if (statusEl) {
     statusEl.textContent = `⏳ Suche „${query.trim()}“ live auf Giphy...`;
     statusEl.classList.remove("hidden");
   }
   try {
-    const endpoint = `https://api.giphy.com/v1/gifs/search?api_key=${encodeURIComponent(settings.giphy_api_key)}&q=${encodeURIComponent(query.trim())}&limit=24&rating=pg-13`;
+    const endpoint = `https://api.giphy.com/v1/gifs/search?api_key=${encodeURIComponent(settings.giphy_api_key)}&q=${encodeURIComponent(query.trim())}&limit=24&rating=g`;
     const res = await fetch(endpoint);
     const json = await res.json();
     liveGiphyResults = mapGiphyItems(json.data);
@@ -1140,8 +1193,24 @@ function clearReply() {
 }
 
 async function sendChatMessage({ content = "", mediaUrl = null, isIcebreaker = false }) {
+  if (isCurrentUserMuted()) {
+    alert("Du bist aktuell im Timeout oder gesperrt.");
+    return;
+  }
   if (settings.chat_frozen && !currentProfile.is_admin) {
-    alert("Der Chat ist aktuell stummgeschaltet.");
+    alert("Der Chat ist aktuell gesperrt.");
+    return;
+  }
+  if (containsNsfw(content) || (mediaUrl && !mediaUrl.startsWith("data:") && containsNsfw(mediaUrl))) {
+    alert("🛡️ Jugendschutz-Filter: NSFW-Inhalte sind in Cipher blockiert.");
+    return;
+  }
+  if (mediaUrl && mediaUrl.startsWith("data:") && settings.photos_disabled && !currentProfile.is_admin) {
+    alert("📷 Foto-Uploads sind aktuell vom Admin deaktiviert.");
+    return;
+  }
+  if (mediaUrl && !mediaUrl.startsWith("data:") && settings.gifs_disabled && !currentProfile.is_admin) {
+    alert("🎞️ GIFs & Sticker sind aktuell vom Admin deaktiviert.");
     return;
   }
 
@@ -2529,6 +2598,9 @@ function bindAppListeners() {
     const category = document.getElementById("req-gif-cat").value;
     const url = normalizeMediaUrl(rawUrl);
     if (!title || !url) return alert("Bitte Name und Giphy-Link / Bild-URL eingeben.");
+    if (containsNsfw(title) || containsNsfw(rawUrl) || containsNsfw(url)) {
+      return alert("🛡️ Jugendschutz-Filter: NSFW-Sticker oder -GIFs können nicht vorgeschlagen werden.");
+    }
 
     const { error } = await sb.from("sticker_requests").insert({
       title,
@@ -2557,6 +2629,7 @@ function bindAppListeners() {
   document.getElementById("btn-add-icebreaker").addEventListener("click", async () => {
     const q = prompt("Gib eine neue Zufallsfrage für die Klasse ein:");
     if (!q || !q.trim()) return;
+    if (containsNsfw(q)) return alert("🛡️ Jugendschutz-Filter: NSFW-Fragen sind nicht erlaubt.");
     const { error } = await sb.from("icebreakers").insert({ question: q.trim(), created_by: currentUser.id });
     if (error) alert(error.message);
     else alert("Frage wurde zur Datenbank hinzugefügt!");
@@ -2566,6 +2639,9 @@ function bindAppListeners() {
     const q = document.getElementById("poll-question").value.trim();
     const rawOpts = document.getElementById("poll-options").value.split(",").map((s) => s.trim()).filter(Boolean);
     if (!q || rawOpts.length < 2) return alert("Bitte gib eine Frage und mindestens 2 Optionen (mit Komma getrennt) ein.");
+    if (containsNsfw(q) || rawOpts.some((o) => containsNsfw(o))) {
+      return alert("🛡️ Jugendschutz-Filter: NSFW-Inhalte sind in Umfragen nicht erlaubt.");
+    }
 
     const { error } = await sb.from("polls").insert({
       question: q,
@@ -2584,6 +2660,7 @@ function bindAppListeners() {
     const box = document.getElementById("confession-input");
     const content = box.value.trim();
     if (!content) return;
+    if (containsNsfw(content)) return alert("🛡️ Jugendschutz-Filter: NSFW-Inhalte sind nicht erlaubt.");
     const { error } = await sb.from("confessions").insert({ user_id: currentUser.id, content });
     if (error) alert(error.message);
     else box.value = "";
@@ -2591,7 +2668,21 @@ function bindAppListeners() {
 
   document.getElementById("admin-toggle-freeze").addEventListener("click", async () => {
     const next = (!settings.chat_frozen).toString();
-    await sb.from("app_settings").update({ value: next }).eq("key", "chat_frozen");
+    await sb.from("app_settings").upsert({ key: "chat_frozen", value: next, updated_at: new Date().toISOString() });
+  });
+
+  document.getElementById("admin-toggle-photos")?.addEventListener("click", async () => {
+    const next = (!settings.photos_disabled).toString();
+    await sb.from("app_settings").upsert({ key: "photos_disabled", value: next, updated_at: new Date().toISOString() });
+    settings.photos_disabled = next === "true";
+    renderSettingsUI();
+  });
+
+  document.getElementById("admin-toggle-gifs")?.addEventListener("click", async () => {
+    const next = (!settings.gifs_disabled).toString();
+    await sb.from("app_settings").upsert({ key: "gifs_disabled", value: next, updated_at: new Date().toISOString() });
+    settings.gifs_disabled = next === "true";
+    renderSettingsUI();
   });
 
   document.getElementById("admin-slowmode-select").addEventListener("change", async (e) => {
