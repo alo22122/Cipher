@@ -205,10 +205,11 @@
             <div id="identity-mode-sub" class="text-[11px] text-muted">Tippen zum Wechseln</div>
           </div>
         </button>
-        <div class="grid grid-cols-2 gap-1.5">
-          <button id="btn-upload-avatar" class="py-1.5 rounded-xl surface-elevated border border-theme text-xs font-bold active:scale-95 transition">📷 Profilbild</button>
-          <label class="py-1.5 px-2 rounded-xl surface-elevated border border-theme text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition" title="Eigene Wunschfarbe wählen">
-            <span>🎨 Farbe</span>
+        <div class="grid grid-cols-3 gap-1.5">
+          <button id="btn-upload-avatar" class="py-1.5 rounded-xl surface-elevated border border-theme text-xs font-bold active:scale-95 transition" title="Profilfoto hochladen">📷 Bild</button>
+          <button id="btn-reset-avatar" class="py-1.5 rounded-xl surface-elevated border border-theme text-xs font-bold active:scale-95 transition" title="Profilbild auf Standard zurücksetzen">🔄 Standard</button>
+          <label class="py-1.5 px-1.5 rounded-xl surface-elevated border border-theme text-xs font-bold flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition" title="Eigene Wunschfarbe wählen">
+            <span>🎨</span>
             <input id="profile-color-input" type="color" value="#6366f1" class="w-4 h-4 rounded cursor-pointer bg-transparent border-0 p-0" />
           </label>
         </div>
@@ -586,6 +587,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=17"></script>
+  <script src="app.js?v=18"></script>
 </body>
 </html>

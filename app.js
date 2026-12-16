@@ -2429,6 +2429,15 @@ function bindAppListeners() {
     }
   });
 
+  // Profilbild auf Standard (farbige Initialen) zurücksetzen
+  document.getElementById("btn-reset-avatar")?.addEventListener("click", async () => {
+    if (!currentProfile?.avatar_url) return alert("Du nutzt bereits das Standard-Profilbild.");
+    const { error } = await sb.from("profiles").update({ avatar_url: null }).eq("id", currentUser.id);
+    if (error) return alert("Fehler beim Zurücksetzen: " + error.message);
+    currentProfile.avatar_url = null;
+    renderIdentityButton();
+  });
+
   // DM Controls
   document.getElementById("btn-refresh-dm-members")?.addEventListener("click", loadClassMembers);
 
